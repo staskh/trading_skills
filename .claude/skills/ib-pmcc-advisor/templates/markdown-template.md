@@ -2,7 +2,7 @@
 
 Format the JSON data into a markdown report saved to `sandbox/`.
 
-**Filename**: `pmcc_advisor_{ACCOUNT}_{YYYY-MM-DD}_{HHmm}.md`
+**Filename**: `{YYYY-MM-DD}_{HHmm}_pmcc_advisor_{ACCOUNT}.md`
 - Use first account ID for `ACCOUNT`. If multiple accounts, use "multi".
 - Derive date/time from `generated_at`.
 

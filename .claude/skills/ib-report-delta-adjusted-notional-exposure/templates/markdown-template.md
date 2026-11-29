@@ -2,7 +2,7 @@
 
 Format the JSON data into a markdown report saved to `sandbox/`.
 
-**Filename**: `delta_exposure_report_{YYYYMMDD}_{HHMMSS}.md`
+**Filename**: `{YYYY-MM-DD}_{HHmmSS}_delta_exposure_report.md`
 
 ## JSON Structure
 

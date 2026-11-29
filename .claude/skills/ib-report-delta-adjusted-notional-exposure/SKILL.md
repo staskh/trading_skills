@@ -33,7 +33,7 @@ The script returns JSON to stdout with all position deltas and summary data.
 
 Read `templates/markdown-template.md` for formatting instructions. Generate a markdown report from the JSON data and save to `sandbox/`.
 
-**Filename**: `delta_exposure_report_{YYYYMMDD}_{HHMMSS}.md`
+**Filename**: `{YYYY-MM-DD}_{HHmmSS}_delta_exposure_report.md`
 
 ### Step 3: Report Results
 
