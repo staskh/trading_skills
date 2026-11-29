@@ -55,7 +55,7 @@ After conversion, tell the user the output PDF path.
 uv run python .claude/skills/markdown-to-pdf/scripts/markdown_to_pdf.py sandbox/report.md
 
 # Explicit output path
-uv run python .claude/skills/markdown-to-pdf/scripts/markdown_to_pdf.py sandbox/report.md sandbox/AAPL_Report_2026-05-20_1430.pdf
+uv run python .claude/skills/markdown-to-pdf/scripts/markdown_to_pdf.py sandbox/report.md sandbox/2026-05-20_1430_AAPL_Report.pdf
 ```
 
 ## Supported Markdown

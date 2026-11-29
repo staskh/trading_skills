@@ -35,7 +35,7 @@ The script returns JSON to stdout with analyzed portfolio data including risk le
 
 Read `templates/markdown-template.md` for formatting instructions. Generate a markdown report from the JSON data and save to `sandbox/`.
 
-**Filename**: `ib_portfolio_action_report_{ACCOUNT}_{YYYY-MM-DD}_{HHmm}.md`
+**Filename**: `{YYYY-MM-DD}_{HHmm}_ib_portfolio_action_report_{ACCOUNT}.md`
 
 ### Step 3: Report Results
 

@@ -61,11 +61,16 @@ All generated notebooks, datasets, and reports **must** be saved to `sandbox/`. 
 - `generated_at` — NY timezone timestamp, format: `"YYYY-MM-DD HH:MM ET"`
 - `data_delay` — `"real-time"`, `"15min"` (or similar X min delay), `"stalled - using yesterday's data"`, or `"n/a"` when the script reads no market data (e.g. the markdown-to-PDF converter)
 
-**Naming Convention**: All generated reports must include a timestamp in the filename:
+**Naming Convention**: Every generated report, run record and chart folder starts with the ET date and time, so one day's reports sort together:
 ```
-<report_name>_YYYY-MM-DD_HHmm.<ext>
+YYYY-MM-DD_HHmm_<report_name>.<ext>        # reports, run records
+YYYY-MM-DD_HHmm_<report_name>_charts/      # chart folders
+YYYY-MM-DD_HHmmSS_<name>.<ext>             # when seconds are needed to avoid collisions
+YYYY-MM-DD_<name>.<ext>                    # daily files with no time
 ```
-Example: `AAPL_Analysis_Report_2026-02-06_1430.pdf`
+Example: `2026-02-06_1430_AAPL_Analysis_Report.pdf`
+
+In code, build these names with `dated_name(name, ext, now, seconds=False)` from `trading_skills.utils`; it converts `now` to America/New_York.
 
 ## Branching Policy
 

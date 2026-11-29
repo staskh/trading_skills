@@ -20,7 +20,7 @@ from trading_skills.broker.consolidate import (
     fetch_unrealized_pnl,
     read_csv_files,
 )
-from trading_skills.utils import format_expiry_iso, generated_at_str
+from trading_skills.utils import dated_name, format_expiry_iso, generated_at_str
 
 _NY = ZoneInfo("America/New_York")
 
@@ -268,6 +268,12 @@ def generate_csv(consolidated: list[dict], output_path: Path):
     print(f"CSV report saved to: {output_path}")
 
 
+def report_paths(output_dir: Path, account_id: str | None, now: datetime) -> tuple[Path, Path]:
+    """Markdown and CSV report paths, prefixed with the account ID when one is known."""
+    name = f"{account_id}_consolidated_trades" if account_id else "consolidated_trades"
+    return output_dir / dated_name(name, "md", now), output_dir / dated_name(name, "csv", now)
+
+
 async def main_async(args):
     input_dir = Path(args.directory)
 
@@ -283,8 +289,8 @@ async def main_async(args):
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Generate timestamp for filenames
-    timestamp = datetime.now(_NY).strftime("%Y-%m-%d_%H%M")
+    # Timestamp for filenames, taken before the slow IB fetch
+    now = datetime.now(_NY)
 
     # Read and consolidate
     print(f"\nReading CSV files from: {input_dir}")
@@ -304,12 +310,7 @@ async def main_async(args):
     unrealized_pnl, account_id = await fetch_unrealized_pnl(args.port)
 
     # Generate outputs with account prefix if available
-    if account_id:
-        md_path = output_dir / f"{account_id}_consolidated_trades_{timestamp}.md"
-        csv_path = output_dir / f"{account_id}_consolidated_trades_{timestamp}.csv"
-    else:
-        md_path = output_dir / f"consolidated_trades_{timestamp}.md"
-        csv_path = output_dir / f"consolidated_trades_{timestamp}.csv"
+    md_path, csv_path = report_paths(output_dir, account_id, now)
 
     generate_markdown(consolidated, unrealized_pnl, processed_files, md_path)
     generate_csv(consolidated, csv_path)

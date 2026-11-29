@@ -146,7 +146,7 @@ Separator: `---` between each symbol section.
 
 When saving to disk:
 ```
-sandbox/PMCC_Scan_YYYY-MM-DD_HHmm.md
+sandbox/YYYY-MM-DD_HHmm_PMCC_Scan.md
 ```
 Use the `generated_at` timestamp from the JSON output.
 

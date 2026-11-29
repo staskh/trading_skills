@@ -25,7 +25,7 @@ Show the user the image after it's written.
 - `--period` - Plotted window: `1mo`, `3mo`, `6mo` (default), `1y`, `2y`
 - `--fast` / `--slow` - EMA lengths (default 9 / 20); fast must be shorter
 - `--rsi` - RSI length (default 14)
-- `--output` - JPG path (default `sandbox/<SYMBOL>_ema_rsi_YYYY-MM-DD_HHmm.jpg`)
+- `--output` - JPG path (default `sandbox/YYYY-MM-DD_HHmm_<SYMBOL>_ema_rsi.jpg`)
 
 ## Output
 

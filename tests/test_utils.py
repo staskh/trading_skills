@@ -3,7 +3,7 @@
 
 import asyncio
 import math
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import patch
 
 import numpy as np
@@ -13,6 +13,7 @@ import pytest
 from trading_skills.utils import (
     _coerce_date,
     annualized_volatility,
+    dated_name,
     days_to_expiry,
     fetch_with_timeout,
     format_expiry_iso,
@@ -358,3 +359,28 @@ class TestPreviousTradingDate:
     def test_returns_date_type(self):
         result = previous_trading_date(date(2026, 3, 17))
         assert isinstance(result, date)
+
+
+class TestDatedName:
+    """Report filenames start with the ET date and time so a day's reports sort together."""
+
+    def test_date_and_minute_first(self):
+        now = datetime(2026, 11, 30, 14, 45, 30, tzinfo=timezone.utc)
+        assert dated_name("AAPL_report", "pdf", now) == "2026-11-30_0945_AAPL_report.pdf"
+
+    def test_seconds(self):
+        now = datetime(2026, 11, 30, 14, 45, 7, tzinfo=timezone.utc)
+        assert dated_name("trades", "csv", now, seconds=True) == "2026-11-30_094507_trades.csv"
+
+    def test_converts_to_new_york_across_midnight(self):
+        now = datetime(2026, 12, 1, 3, 5, tzinfo=timezone.utc)
+        assert dated_name("scan", "md", now) == "2026-11-30_2205_scan.md"
+
+    def test_new_york_daylight_time(self):
+        now = datetime(2026, 7, 1, 13, 30, tzinfo=timezone.utc)
+        assert dated_name("scan", "md", now) == "2026-07-01_0930_scan.md"
+
+    def test_names_sort_by_time(self):
+        early = dated_name("z_report", "md", datetime(2026, 11, 30, 14, 0, tzinfo=timezone.utc))
+        late = dated_name("a_report", "md", datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc))
+        assert sorted([late, early]) == [early, late]

@@ -44,7 +44,7 @@ Format:
 **MD report** — triggered by: "save a report", "generate a report", "write a report", "markdown", "PDF".
 
 Read `.claude/skills/ib-pmcc-advisor/templates/markdown-template.md` for full formatting instructions.
-Save to `sandbox/pmcc_advisor_{ACCOUNT}_{YYYY-MM-DD}_{HHmm}.md`. Use first account ID; derive timestamp from `generated_at`.
+Save to `sandbox/{YYYY-MM-DD}_{HHmm}_pmcc_advisor_{ACCOUNT}.md`. Use first account ID; derive timestamp from `generated_at`.
 
 The report must include all sections per spread:
 1. **Red flags summary** — assignment > 40%, DTE < 7, no rolls, earnings warnings
@@ -59,7 +59,7 @@ The report must include all sections per spread:
 
 **JSON output** — triggered by: "save JSON", "export JSON", "save the data", "output file".
 
-Save raw script output to `sandbox/pmcc_advisor_{ACCOUNT}_{YYYY-MM-DD}_{HHmm}.json`.
+Save raw script output to `sandbox/{YYYY-MM-DD}_{HHmm}_pmcc_advisor_{ACCOUNT}.json`.
 
 ## Arguments
 

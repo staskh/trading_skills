@@ -44,8 +44,10 @@ Adds column:
 ## Output
 
 Generates two files in the output directory:
-- `consolidated_trades_YYYY-MM-DD_HHMM.md` - Markdown report with summary tables
-- `consolidated_trades_YYYY-MM-DD_HHMM.csv` - CSV with all consolidated data
+- `YYYY-MM-DD_HHmm_[ACCOUNT_]consolidated_trades.md` - Markdown report with summary tables
+- `YYYY-MM-DD_HHmm_[ACCOUNT_]consolidated_trades.csv` - CSV with all consolidated data
+
+The IB account ID is included when the IB connection reports one.
 
 ## Example Usage
 

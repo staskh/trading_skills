@@ -97,14 +97,14 @@ When the user asks for a report, a written analysis, or a saved document:
 
 1. Run the scanner with `--output` to capture JSON data:
    ```bash
-   uv run python scripts/scan.py SYMBOLS --output sandbox/PMCC_Scan_YYYY-MM-DD_HHmm.json
+   uv run python scripts/scan.py SYMBOLS --output sandbox/YYYY-MM-DD_HHmm_PMCC_Scan.json
    ```
 
 2. Read the JSON output.
 
 3. Generate the markdown report yourself using the template defined in `templates/markdown-template.md`. Do **not** use the `--report` flag — that produces mechanical string output. Claude-generated reports include real analysis, contextual warnings, and trader-relevant narrative.
 
-4. Save the generated markdown to `sandbox/PMCC_Scan_YYYY-MM-DD_HHmm.md` (match the JSON timestamp).
+4. Save the generated markdown to `sandbox/YYYY-MM-DD_HHmm_PMCC_Scan.md` (match the JSON timestamp).
 
 5. Display the full report to the user.
 
@@ -115,7 +115,7 @@ When the user asks for a report, a written analysis, or a saved document:
 uv run python scripts/scan.py AAPL,MSFT,GOOGL,NVDA
 
 # Scan and save JSON for report generation
-uv run python scripts/scan.py AAPL,MSFT,GOOGL --output sandbox/PMCC_Scan_2026-01-15_1430.json
+uv run python scripts/scan.py AAPL,MSFT,GOOGL --output sandbox/2026-01-15_1430_PMCC_Scan.json
 
 # Use output from bullish scanner
 uv run python scripts/scan.py bullish_results.json

@@ -121,6 +121,15 @@ def generated_at_str() -> str:
     return datetime.now(_NY).strftime("%Y-%m-%d %H:%M ET")
 
 
+def dated_name(name: str, ext: str, now: datetime, seconds: bool = False) -> str:
+    """Report filename that starts with the ET date and time: YYYY-MM-DD_HHmm[SS]_<name>.<ext>.
+
+    Date-first names make one day's reports sort together.
+    """
+    stamp = now.astimezone(_NY).strftime("%Y-%m-%d_%H%M%S" if seconds else "%Y-%m-%d_%H%M")
+    return f"{stamp}_{name}.{ext}"
+
+
 def days_to_expiry(expiry_str: str) -> float:
     """Calculate fractional days until expiration from YYYYMMDD string.
 

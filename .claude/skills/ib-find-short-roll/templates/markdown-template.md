@@ -3,9 +3,9 @@
 Format the JSON data into a markdown report saved to `sandbox/`. Use the `mode` field to determine which format to use.
 
 **Filename formats:**
-- Roll mode: `ib_short_report_{SYMBOL}_{YYYY-MM-DD}_{HHmm}.md`
-- Spread mode: `ib_spread_{SYMBOL}_{YYYY-MM-DD}_{HHmm}.md`
-- New short mode: `ib_new_short_{SYMBOL}_{YYYY-MM-DD}_{HHmm}.md`
+- Roll mode: `{YYYY-MM-DD}_{HHmm}_ib_short_report_{SYMBOL}.md`
+- Spread mode: `{YYYY-MM-DD}_{HHmm}_ib_spread_{SYMBOL}.md`
+- New short mode: `{YYYY-MM-DD}_{HHmm}_ib_new_short_{SYMBOL}.md`
 
 ## Common Fields
 

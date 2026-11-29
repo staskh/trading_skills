@@ -237,7 +237,7 @@ The MCP server exposes skills as tools for Claude Desktop:
 
 ## Sandbox Outputs (Not Committed)
 
-Temporary reports, datasets, and notebooks are saved to `sandbox/` and are not committed to git. Report filenames include timestamps: `<name>_YYYY-MM-DD_HHmm.<ext>`.
+Temporary reports, datasets, and notebooks are saved to `sandbox/` and are not committed to git. Report filenames start with the ET date and time, so one day's reports sort together: `YYYY-MM-DD_HHmm_<name>.<ext>`.
 
 ## Interactive Brokers Setup
 

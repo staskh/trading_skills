@@ -38,14 +38,14 @@ The script returns detailed JSON with:
 
 Read `templates/markdown-template.md` for formatting instructions. Generate a markdown report from the JSON data and save to `sandbox/` as:
 ```
-sandbox/{SYMBOL}_Analysis_Report_{YYYY-MM-DD}_{HHmm}.md
+sandbox/{YYYY-MM-DD}_{HHmm}_{SYMBOL}_Analysis_Report.md
 ```
 
 **Step 2b — Convert to PDF (if requested)**
 
 Invoke the `markdown-to-pdf` skill on the markdown file just created:
 ```bash
-uv run python .claude/skills/markdown-to-pdf/scripts/markdown_to_pdf.py sandbox/{SYMBOL}_Analysis_Report_{YYYY-MM-DD}_{HHmm}.md
+uv run python .claude/skills/markdown-to-pdf/scripts/markdown_to_pdf.py sandbox/{YYYY-MM-DD}_{HHmm}_{SYMBOL}_Analysis_Report.md
 ```
 The PDF is written alongside the markdown file with the same basename.
 

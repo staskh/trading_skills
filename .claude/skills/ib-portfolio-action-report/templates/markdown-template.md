@@ -2,7 +2,7 @@
 
 Format the JSON data into a markdown report saved to `sandbox/`.
 
-**Filename**: `ib_portfolio_action_report_{ACCOUNT}_{YYYY-MM-DD}_{HHmm}.md`
+**Filename**: `{YYYY-MM-DD}_{HHmm}_ib_portfolio_action_report_{ACCOUNT}.md`
 - Use first account ID if single account, "multi" if multiple
 
 ## JSON Structure

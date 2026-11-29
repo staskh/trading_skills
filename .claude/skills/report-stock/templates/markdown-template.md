@@ -2,7 +2,7 @@
 
 Format the JSON data into a markdown report saved to `sandbox/`.
 
-**Filename**: `{SYMBOL}_Analysis_Report_{YYYY-MM-DD}_{HHmm}.md`
+**Filename**: `{YYYY-MM-DD}_{HHmm}_{SYMBOL}_Analysis_Report.md`
 
 ## Report Structure
 
