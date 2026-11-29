@@ -13,7 +13,7 @@ import pandas as pd  # noqa: E402
 import pandas_ta as ta  # noqa: E402
 import yfinance as yf  # noqa: E402
 
-from trading_skills.utils import generated_at_str  # noqa: E402
+from trading_skills.utils import dated_name, generated_at_str  # noqa: E402
 
 PERIOD_DAYS = {"1mo": 31, "3mo": 92, "6mo": 183, "1y": 365, "2y": 730}
 # Extra calendar days downloaded before the plotted window so EMAs and RSI are settled.
@@ -72,6 +72,11 @@ def _markers(bars: pd.DataFrame, crosses: list[dict], kind: str) -> pd.Series:
     return marks
 
 
+def default_chart_path(symbol: str, now: datetime) -> Path:
+    """Chart JPG path in sandbox/, named with the ET date and time first."""
+    return Path("sandbox") / dated_name(f"{symbol}_ema_rsi", "jpg", now)
+
+
 def render_chart(
     symbol: str,
     period: str = "6mo",
@@ -84,7 +89,7 @@ def render_chart(
 ) -> dict:
     """Plot daily candles with EMA(fast)/EMA(slow), crossover markers and RSI to a JPG.
 
-    `output` defaults to `sandbox/<SYMBOL>_ema_rsi_YYYY-MM-DD_HHmm.jpg`. `sma` adds simple moving
+    `output` defaults to `sandbox/YYYY-MM-DD_HHmm_<SYMBOL>_ema_rsi.jpg`. `sma` adds simple moving
     averages (extra history is fetched so they are defined across the whole window; one that can't
     be computed is skipped) and `levels` adds labelled horizontal lines, e.g. pivot supports.
     The result's `sma` and `levels` list what was drawn.
@@ -117,8 +122,7 @@ def render_chart(
     sma_by_length = sma_lines(close, sma, in_window)
 
     if output is None:
-        stamp = generated_at_str().replace(" ET", "").replace(":", "").replace(" ", "_")
-        output = Path("sandbox") / f"{symbol}_ema_rsi_{stamp}.jpg"
+        output = default_chart_path(symbol, datetime.now())
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
 

@@ -15,7 +15,7 @@ def main():
     parser.add_argument("--fast", type=int, default=9, help="Fast EMA length")
     parser.add_argument("--slow", type=int, default=20, help="Slow EMA length")
     parser.add_argument("--rsi", type=int, default=14, help="RSI length")
-    parser.add_argument("--output", help="JPG path (default sandbox/<SYMBOL>_ema_rsi_<time>.jpg)")
+    parser.add_argument("--output", help="JPG path (default sandbox/<time>_<SYMBOL>_ema_rsi.jpg)")
     args = parser.parse_args()
 
     result = render_chart(args.symbol, args.period, args.fast, args.slow, args.rsi, args.output)

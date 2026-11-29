@@ -1,14 +1,27 @@
 # ABOUTME: Tests for the daily candle chart with EMA crossovers and RSI.
 # ABOUTME: Crossover detection uses synthetic series; the live test renders a real JPG.
 
+from datetime import datetime, timezone
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
-from trading_skills.chart_ema_rsi import ema_crossovers, render_chart, sma_lines
+from trading_skills.chart_ema_rsi import (
+    default_chart_path,
+    ema_crossovers,
+    render_chart,
+    sma_lines,
+)
 
 
 def _series(values):
     return pd.Series(values, index=pd.bdate_range("2026-10-01", periods=len(values)), dtype=float)
+
+
+def test_default_chart_path_starts_with_date():
+    now = datetime(2026, 11, 30, 14, 45, tzinfo=timezone.utc)
+    assert default_chart_path("AAPL", now) == Path("sandbox/2026-11-30_0945_AAPL_ema_rsi.jpg")
 
 
 def test_ema_crossovers_marks_golden_and_death():
