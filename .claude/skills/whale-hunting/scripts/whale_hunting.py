@@ -8,18 +8,22 @@ import sys
 
 import pandas as pd
 
-from trading_skills.massive.whales import WhaleDataError, directional_flow, whales_hunter
+from trading_skills.massive.whales import (
+    WhaleDataError,
+    directional_flow,
+    whale_totals,
+    whales_hunter,
+)
 from trading_skills.utils import generated_at_str
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Hunt institutional whale option activity")
+    parser = argparse.ArgumentParser(
+        description="Hunt institutional whale option activity", allow_abbrev=False
+    )
     parser.add_argument("symbol", help="Underlying ticker symbol (e.g. AAPL)")
     parser.add_argument(
         "--months", type=int, default=2, help="Max months to expiration (default: 2)"
-    )
-    parser.add_argument(
-        "--date", default=None, help="Trading date YYYY-MM-DD (default: latest trading day)"
     )
     parser.add_argument(
         "--sigma-z",
@@ -43,7 +47,6 @@ def main():
             max_months=args.months,
             precise=True,
             sigma_z=args.sigma_z,
-            trading_date=args.date,
         )
     except WhaleDataError as exc:
         print(
@@ -62,23 +65,24 @@ def main():
     whales = result["whales"]
     trading_date = result["trading_date"]
 
-    # Aggregate call/put invested totals
-    call_invested = sum(
-        w["invested"] for w in whales if w.get("type") == "call" and w.get("invested")
-    )
-    put_invested = sum(
-        w["invested"] for w in whales if w.get("type") == "put" and w.get("invested")
-    )
+    totals = whale_totals(whales)
+    call_invested, put_invested = totals["call_invested"], totals["put_invested"]
     call_put_ratio = (call_invested / put_invested) if put_invested > 0 else None
 
     output = {
         "underlying": symbol,
         "trading_date": str(trading_date),
+        "window_dates": [str(d) for d in result["window_dates"]],
         "source": result["source"],
         "total_whales": len(whales),
+        "failed_fetches": result["failed_fetches"],
         "total_call_invested": round(call_invested, 2),
         "total_put_invested": round(put_invested, 2),
         "call_put_ratio": round(call_put_ratio, 4) if call_put_ratio is not None else None,
+        "put_call_ratio": totals["put_call_ratio"],
+        "whale_call_wall": totals["call_wall"],
+        "whale_put_wall": totals["put_wall"],
+        "open_interest": result["open_interest"],
         **directional_flow(whales),
         "whales": [
             {**w, "timestamp": str(w["timestamp"]), "expiry": str(w["expiry"])} for w in whales
