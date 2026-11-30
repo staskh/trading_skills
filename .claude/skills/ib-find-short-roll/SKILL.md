@@ -46,6 +46,9 @@ Present key findings to the user: recommended position, credit/debit, and the sa
 3. **If long stock exists** (`mode: "new_short"`): Finds best covered call (or protective put) to open
 4. **If none of the above**: Returns error (use --strike/--expiry to specify manually)
 
+### Quote data
+Option quotes are streamed from IB for all analyzed expiries together, at most 50 contracts at a time. Each batch waits until every contract has bid/ask and IB model Greeks, or 3 seconds, whichever comes first. A strike that is still incomplete then (usually an illiquid far strike) keeps whatever arrived; missing `iv`/`delta` are filled from Black-Scholes. Outside market hours the mid falls back to the last trade, then the previous close, and the quote is marked stale.
+
 ## Arguments
 
 - `SYMBOL` - Ticker symbol (e.g., GOOG, AAPL, TSLA)
