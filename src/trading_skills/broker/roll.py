@@ -2,8 +2,10 @@
 # ABOUTME: Evaluates candidates, calculates roll credits/debits, and returns structured data.
 
 import asyncio
+import logging
 import math
 import sys
+from contextlib import contextmanager
 from datetime import datetime
 from math import erf, log, sqrt
 
@@ -401,17 +403,45 @@ async def _stream_tickers(
     return tickers
 
 
+class _UnlistedContractFilter(logging.Filter):
+    """Drops ib_async's "Error 200" and "Unknown contract" lines for unlisted contracts."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not record.getMessage().startswith(("Error 200,", "Unknown contract:"))
+
+
+@contextmanager
+def _quiet_unlisted_contracts():
+    """Silence unlisted-contract log lines while looking up option strikes.
+
+    The chain's strikes are the union across all expiries, so some are not listed on a given
+    expiry; IB rejects those, which is the expected way to learn they don't exist. IB has no
+    fast call that lists one expiry's strikes (a whole-expiry contract-details request takes
+    7-12 s until TWS caches it). Other IB errors still log.
+    """
+    loggers = [logging.getLogger("ib_async.wrapper"), logging.getLogger("ib_async.ib")]
+    unlisted = _UnlistedContractFilter()
+    for logger in loggers:
+        logger.addFilter(unlisted)
+    try:
+        yield
+    finally:
+        for logger in loggers:
+            logger.removeFilter(unlisted)
+
+
 async def _option_contracts(
     ib: IB, symbol: str, expiry: str, strikes: list, right: str, exchange: str | None = None
 ) -> list:
-    """Qualified option contracts for the given strikes and expiry."""
-    if exchange:
-        return await resolve_fop_contracts(ib, symbol, expiry, strikes, right, exchange)
-    contracts = [Option(symbol, expiry, strike, right, "SMART") for strike in strikes]
-    try:
-        qualified = await asyncio.wait_for(ib.qualifyContractsAsync(*contracts), timeout=10)
-    except asyncio.TimeoutError:
-        return []
+    """Qualified option contracts for those of `strikes` that IB lists on `expiry`."""
+    with _quiet_unlisted_contracts():
+        if exchange:
+            return await resolve_fop_contracts(ib, symbol, expiry, strikes, right, exchange)
+        contracts = [Option(symbol, expiry, strike, right, "SMART") for strike in strikes]
+        try:
+            qualified = await asyncio.wait_for(ib.qualifyContractsAsync(*contracts), timeout=10)
+        except asyncio.TimeoutError:
+            return []
     return [c for c in qualified if c is not None]
 
 

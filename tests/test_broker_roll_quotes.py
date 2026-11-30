@@ -2,6 +2,7 @@
 # ABOUTME: market-closed fallbacks and line limits, using real ib_async Ticker/Option objects.
 
 import asyncio
+import logging
 import time
 
 import pytest
@@ -236,3 +237,65 @@ class TestQuoteExpiries:
         assert all(len(q) == 30 for q in quotes.values())
         assert all(q["expiry"] == exp for exp, qs in quotes.items() for q in qs)
         assert ib.open == set()
+
+
+class ListingIB(StreamingIB):
+    """Lists only `listed` strikes; qualifying an unlisted one fails and logs the way
+    ib_async does (an "Error 200" line, then "Unknown contract")."""
+
+    def __init__(self, fills: dict, listed: list):
+        super().__init__(fills)
+        self.listed_strikes = set(listed)
+
+    async def qualifyContractsAsync(self, *contracts):
+        result = []
+        for c in contracts:
+            if c.strike in self.listed_strikes:
+                result.append(c)
+            else:
+                logging.getLogger("ib_async.wrapper").error(
+                    "Error 200, reqId 7: No security definition has been found for the request"
+                )
+                logging.getLogger("ib_async.ib").warning(f"Unknown contract: {c}")
+                result.append(None)
+        return result
+
+
+class TestUnlistedStrikes:
+    """The chain's strikes span all expiries, so some are not listed on a given expiry."""
+
+    async def test_quotes_only_listed_strikes(self, monkeypatch):
+        monkeypatch.setattr(roll, "is_trading_now", lambda: True)
+        ib = ListingIB({100.0: live(), 110.0: live()}, listed=[100.0, 110.0])
+        quotes = await get_option_quotes(ib, "TEST", EXPIRY, [100.0, 105.0, 110.0], "C")
+        assert [q["strike"] for q in quotes] == [100.0, 110.0]
+
+    async def test_unlisted_strike_errors_are_not_logged(self, monkeypatch, caplog):
+        monkeypatch.setattr(roll, "is_trading_now", lambda: True)
+        ib = ListingIB({100.0: live()}, listed=[100.0])
+        with caplog.at_level(logging.INFO):
+            await get_option_quotes(ib, "TEST", EXPIRY, [100.0, 105.0], "C")
+        assert "Error 200" not in caplog.text
+        assert "Unknown contract" not in caplog.text
+
+    async def test_other_ib_errors_still_logged_during_lookup(self, monkeypatch, caplog):
+        monkeypatch.setattr(roll, "is_trading_now", lambda: True)
+        ib = ListingIB({100.0: live()}, listed=[100.0])
+        original = ib.qualifyContractsAsync
+
+        async def also_fail_otherwise(*contracts):
+            logging.getLogger("ib_async.wrapper").error("Error 354, reqId 8: Not subscribed")
+            return await original(*contracts)
+
+        ib.qualifyContractsAsync = also_fail_otherwise
+        with caplog.at_level(logging.INFO):
+            await get_option_quotes(ib, "TEST", EXPIRY, [100.0, 105.0], "C")
+        assert "Error 354" in caplog.text
+
+    async def test_error_200_logged_again_after_lookup(self, monkeypatch, caplog):
+        monkeypatch.setattr(roll, "is_trading_now", lambda: True)
+        ib = ListingIB({100.0: live()}, listed=[100.0])
+        await get_option_quotes(ib, "TEST", EXPIRY, [100.0, 105.0], "C")
+        with caplog.at_level(logging.INFO):
+            logging.getLogger("ib_async.wrapper").error("Error 200, reqId 9: elsewhere")
+        assert "Error 200, reqId 9" in caplog.text
