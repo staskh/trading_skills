@@ -20,6 +20,11 @@ from trading_skills.earnings import get_next_earnings_date
 from trading_skills.utils import days_to_expiry, is_trading_now
 
 _DEFAULT_IV = 0.30  # fallback when IV cannot be determined from quotes
+# Seconds to wait for streaming option quotes before using whatever has arrived.
+_QUOTE_WAIT_CAP = 3.0
+# Streaming quotes open at once; IB's default market-data line limit is 100.
+_MAX_STREAM_LINES = 50
+_QUOTE_POLL_INTERVAL = 0.05
 
 
 def _data_delay_label(price_stale: bool, options_stale: bool, live: bool) -> str:
@@ -339,10 +344,76 @@ def _build_quote(t) -> dict:
     }
 
 
-async def get_option_quotes(
-    ib: IB, symbol: str, expiry: str, strikes: list, right: str, exchange: str | None = None
+def _received(value) -> bool:
+    return value is not None and not math.isnan(value)
+
+
+def _ticker_ready(ticker, market_open: bool) -> bool:
+    """True once a streaming option ticker has a price and IB's model Greeks.
+
+    During market hours the price is bid and ask (IB sends -1 when a side has no quote);
+    outside them a last trade or previous close is enough.
+    """
+    has_bid_ask = _received(ticker.bid) and _received(ticker.ask)
+    if market_open:
+        priced = has_bid_ask
+    else:
+        priced = has_bid_ask or _received(ticker.last) or _received(ticker.close)
+    return priced and ticker.modelGreeks is not None
+
+
+async def _stream_chunk(ib: IB, contracts: list, market_open: bool, cap: float) -> list:
+    """Stream quotes for contracts until all are ready or `cap` seconds pass, then cancel."""
+    opened = []
+    try:
+        tickers = []
+        for contract in contracts:
+            tickers.append(ib.reqMktData(contract, "", False, False))
+            opened.append(contract)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + cap
+        while not all(_ticker_ready(t, market_open) for t in tickers):
+            if loop.time() >= deadline:
+                break
+            await asyncio.sleep(_QUOTE_POLL_INTERVAL)
+        return tickers
+    finally:
+        for contract in opened:
+            ib.cancelMktData(contract)
+
+
+async def _stream_tickers(
+    ib: IB,
+    contracts: list,
+    market_open: bool,
+    cap: float = _QUOTE_WAIT_CAP,
+    chunk_size: int = _MAX_STREAM_LINES,
 ) -> list:
-    """Get quotes for options at given strikes and expiry."""
+    """Streaming quotes for qualified contracts, at most `chunk_size` streams open at once.
+
+    IB snapshots wait for every field of every contract (or IB's ~11 s timeout), so one
+    illiquid strike stalls the batch; streaming stops as soon as the needed fields arrive.
+    """
+    tickers = []
+    for i in range(0, len(contracts), chunk_size):
+        chunk = contracts[i : i + chunk_size]
+        tickers.extend(await _stream_chunk(ib, chunk, market_open, cap))
+    return tickers
+
+
+async def get_option_quotes(
+    ib: IB,
+    symbol: str,
+    expiry: str,
+    strikes: list,
+    right: str,
+    exchange: str | None = None,
+    cap: float = _QUOTE_WAIT_CAP,
+) -> list:
+    """Get quotes for options at given strikes and expiry.
+
+    Waits at most `cap` seconds per batch of streams for quotes to arrive.
+    """
     if exchange:
         qualified = await resolve_fop_contracts(ib, symbol, expiry, strikes, right, exchange)
         if not qualified:
@@ -357,7 +428,7 @@ async def get_option_quotes(
         if not qualified:
             return []
 
-    tickers = await asyncio.wait_for(ib.reqTickersAsync(*qualified), timeout=15)
+    tickers = await _stream_tickers(ib, qualified, is_trading_now(), cap)
     results = [_build_quote(t) for t in tickers if t.contract is not None]
     return sorted(results, key=lambda x: x["strike"])
 

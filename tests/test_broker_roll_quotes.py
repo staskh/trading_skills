@@ -1,0 +1,193 @@
+# ABOUTME: Tests for streaming option quotes in the roll module: wait/stop logic, stream cleanup,
+# ABOUTME: market-closed fallbacks and line limits, using real ib_async Ticker/Option objects.
+
+import asyncio
+import time
+
+import pytest
+from ib_async import ContractDetails, Option, OptionComputation, Ticker
+
+from trading_skills.broker import roll
+from trading_skills.broker.roll import _stream_tickers, get_option_quotes
+
+EXPIRY = "20261218"
+GREEKS = OptionComputation(0, impliedVol=0.3, delta=0.4)
+
+
+class StreamingIB:
+    """Stands in for IB's streaming market data.
+
+    `fills` maps a strike to the ticker fields IB will deliver for it after `delay` seconds;
+    strikes missing from `fills` never receive any data. Records open and cancelled streams.
+    """
+
+    def __init__(self, fills: dict, delay: float = 0.05, listed: list | None = None):
+        self.fills = fills
+        self.delay = delay
+        self.listed = listed
+        self.open = set()
+        self.max_open = 0
+        self.cancelled = []
+
+    def reqMktData(self, contract, *args):
+        ticker = Ticker(contract=contract)
+        self.open.add(contract.strike)
+        self.max_open = max(self.max_open, len(self.open))
+        fields = self.fills.get(contract.strike)
+        if fields is not None:
+            asyncio.get_running_loop().call_later(self.delay, self._fill, ticker, fields)
+        return ticker
+
+    @staticmethod
+    def _fill(ticker, fields):
+        for name, value in fields.items():
+            setattr(ticker, name, value)
+
+    def cancelMktData(self, contract):
+        self.open.discard(contract.strike)
+        self.cancelled.append(contract.strike)
+
+    async def qualifyContractsAsync(self, *contracts):
+        return list(contracts)
+
+    async def reqContractDetailsAsync(self, contract):
+        strikes = self.listed if self.listed is not None else list(self.fills)
+        return [
+            ContractDetails(
+                contract=Option(
+                    contract.symbol,
+                    contract.lastTradeDateOrContractMonth,
+                    s,
+                    contract.right,
+                    "SMART",
+                    tradingClass=contract.symbol,
+                )
+            )
+            for s in strikes
+        ]
+
+
+def live(bid=1.0, ask=1.2):
+    return {"bid": bid, "ask": ask, "modelGreeks": GREEKS}
+
+
+def contracts(*strikes):
+    return [Option("TEST", EXPIRY, s, "C", "SMART") for s in strikes]
+
+
+class TestStreamTickers:
+    async def test_returns_early_when_every_ticker_is_ready(self):
+        ib = StreamingIB({100.0: live(), 105.0: live()})
+        start = time.perf_counter()
+        tickers = await _stream_tickers(ib, contracts(100.0, 105.0), market_open=True, cap=2.0)
+        assert time.perf_counter() - start < 0.5
+        assert [t.bid for t in tickers] == [1.0, 1.0]
+
+    async def test_returns_at_cap_with_partial_data_when_one_never_fills(self):
+        ib = StreamingIB({100.0: live()})  # 105 never receives data
+        start = time.perf_counter()
+        tickers = await _stream_tickers(ib, contracts(100.0, 105.0), market_open=True, cap=0.3)
+        elapsed = time.perf_counter() - start
+        assert 0.3 <= elapsed < 1.0
+        assert tickers[0].bid == 1.0
+        assert tickers[1].contract.strike == 105.0
+
+    async def test_waits_for_model_greeks_after_bid_ask(self):
+        ib = StreamingIB({100.0: {"bid": 1.0, "ask": 1.2}})  # Greeks never arrive
+        start = time.perf_counter()
+        await _stream_tickers(ib, contracts(100.0), market_open=True, cap=0.3)
+        assert time.perf_counter() - start >= 0.3
+
+    async def test_market_closed_ready_on_close_and_greeks(self):
+        ib = StreamingIB({100.0: {"close": 2.5, "modelGreeks": GREEKS}})
+        start = time.perf_counter()
+        tickers = await _stream_tickers(ib, contracts(100.0), market_open=False, cap=2.0)
+        assert time.perf_counter() - start < 0.5
+        assert tickers[0].close == 2.5
+
+    async def test_market_open_close_alone_is_not_ready(self):
+        ib = StreamingIB({100.0: {"close": 2.5, "modelGreeks": GREEKS}})
+        start = time.perf_counter()
+        await _stream_tickers(ib, contracts(100.0), market_open=True, cap=0.3)
+        assert time.perf_counter() - start >= 0.3
+
+    async def test_cancels_every_stream(self):
+        ib = StreamingIB({100.0: live()})
+        await _stream_tickers(ib, contracts(100.0, 105.0, 110.0), market_open=True, cap=0.2)
+        assert sorted(ib.cancelled) == [100.0, 105.0, 110.0]
+        assert ib.open == set()
+
+    async def test_cancels_streams_when_caller_times_out(self):
+        ib = StreamingIB({})
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(
+                _stream_tickers(ib, contracts(100.0, 105.0), market_open=True, cap=5.0),
+                timeout=0.1,
+            )
+        assert sorted(ib.cancelled) == [100.0, 105.0]
+        assert ib.open == set()
+
+    async def test_cancels_opened_streams_when_a_request_fails(self):
+        ib = StreamingIB({100.0: live()})
+        original = ib.reqMktData
+
+        def fail_on_third(contract, *args):
+            if contract.strike == 110.0:
+                raise RuntimeError("market data line limit")
+            return original(contract, *args)
+
+        ib.reqMktData = fail_on_third
+        with pytest.raises(RuntimeError):
+            await _stream_tickers(ib, contracts(100.0, 105.0, 110.0), market_open=True, cap=0.2)
+        assert sorted(ib.cancelled) == [100.0, 105.0]
+        assert ib.open == set()
+
+    async def test_streams_in_chunks_under_the_line_limit(self):
+        strikes = [float(s) for s in range(100, 220)]
+        ib = StreamingIB({s: live() for s in strikes})
+        tickers = await _stream_tickers(
+            ib, contracts(*strikes), market_open=True, cap=1.0, chunk_size=50
+        )
+        assert ib.max_open == 50
+        assert [t.contract.strike for t in tickers] == strikes
+        assert ib.open == set()
+
+
+class TestGetOptionQuotesStreaming:
+    async def test_live_quotes_keep_quote_fields(self, monkeypatch):
+        monkeypatch.setattr(roll, "is_trading_now", lambda: True)
+        ib = StreamingIB({105.0: live(2.0, 2.4), 100.0: live(4.0, 4.4)})
+        quotes = await get_option_quotes(ib, "TEST", EXPIRY, [100.0, 105.0], "C")
+        assert [q["strike"] for q in quotes] == [100.0, 105.0]
+        assert quotes[0] == {
+            "strike": 100.0,
+            "expiry": EXPIRY,
+            "bid": 4.0,
+            "ask": 4.4,
+            "mid": pytest.approx(4.2),
+            "last": 0,
+            "iv": 0.3,
+            "delta": 0.4,
+            "stale": False,
+        }
+
+    async def test_market_closed_falls_back_to_last_then_close(self, monkeypatch):
+        monkeypatch.setattr(roll, "is_trading_now", lambda: False)
+        ib = StreamingIB(
+            {
+                100.0: {"bid": -1.0, "ask": -1.0, "last": 3.1, "modelGreeks": GREEKS},
+                105.0: {"bid": -1.0, "ask": -1.0, "close": 1.9, "modelGreeks": GREEKS},
+            }
+        )
+        quotes = await get_option_quotes(ib, "TEST", EXPIRY, [100.0, 105.0], "C")
+        assert [(q["mid"], q["stale"]) for q in quotes] == [(3.1, True), (1.9, True)]
+
+    async def test_returns_at_cap_when_a_strike_never_fills(self, monkeypatch):
+        monkeypatch.setattr(roll, "is_trading_now", lambda: True)
+        ib = StreamingIB({100.0: live()}, listed=[100.0, 105.0])
+        start = time.perf_counter()
+        quotes = await get_option_quotes(ib, "TEST", EXPIRY, [100.0, 105.0], "C", cap=0.3)
+        assert time.perf_counter() - start < 1.0
+        assert [q["strike"] for q in quotes] == [100.0, 105.0]
+        assert quotes[0]["bid"] == 1.0
+        assert quotes[1]["mid"] == 0
