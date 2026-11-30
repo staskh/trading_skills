@@ -57,22 +57,22 @@ Returns JSON with:
   - `ema9`, `ema21` — current EMA9 and EMA21 values
   - `ema_crossover` - Most recent EMA9/EMA21 crossover (or `null` if none found):
     - `direction` - `"up"` (EMA9 crossed above EMA21 = bullish) or `"down"` (crossed below = bearish)
-    - `days_ago` - Trading days since the crossover bar (0 = happened in the most recent bar)
+    - `bars_ago` - Daily bars (trading days) since the crossover bar (0 = happened in the most recent bar)
   - `macd_crossover` - Most recent MACD crossover (or `null` if none found):
     - `direction` - `"up"` (MACD crossed above signal = bullish) or `"down"` (crossed below = bearish)
-    - `days_ago` - Trading days since the crossover bar (0 = happened in the most recent bar)
+    - `bars_ago` - Daily bars (trading days) since the crossover bar (0 = happened in the most recent bar)
   - `signals` - List of triggered conditions
 
 ## EMA Crossover Interpretation
 
-- EMA9 > EMA21 with small `days_ago` (0-5): fresh golden cross — short-term momentum confirmed
+- EMA9 > EMA21 with small `bars_ago` (0-5): fresh golden cross — short-term momentum confirmed
 - EMA9 just crossed below EMA21: death cross — short-term momentum turning negative
 - EMA9 crossover lagging MACD crossover by days: normal — MACD leads, EMA confirms
 - `null`: EMA9/21 relationship unchanged throughout the period
 
 ## MACD Crossover Interpretation
 
-- `direction: "up"` with small `days_ago` (0-5): fresh bullish crossover — early entry signal
+- `direction: "up"` with small `bars_ago` (0-5): fresh bullish crossover — early entry signal
 - `direction: "up"` from a deeply negative signal: recovery from correction
 - `direction: "down"`: momentum has turned bearish regardless of score
 - `null`: no sign change found in the period — trend has been consistently one-directional

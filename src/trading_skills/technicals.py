@@ -80,8 +80,9 @@ def detect_macd_crossover(macd_df: pd.DataFrame) -> dict | None:
     """Find the most recent MACD crossover in a pandas-ta macd() DataFrame.
 
     Scans the histogram column (MACD line minus signal) for sign changes.
-    Returns {"direction": "up"|"down", "days_ago": int} or None if no
-    crossover is found. "days_ago" is trading bars since the crossover bar.
+    Returns {"direction": "up"|"down", "bars_ago": int} or None if no
+    crossover is found. "bars_ago" counts bars of whatever size the series has
+    (trading days on daily bars, 5-minute steps on 5m bars).
     """
     if macd_df is None or macd_df.empty:
         return None
@@ -95,9 +96,9 @@ def detect_macd_crossover(macd_df: pd.DataFrame) -> dict | None:
     for i in range(len(values) - 1, 0, -1):
         curr, prev = values[i], values[i - 1]
         if curr > 0 and prev <= 0:
-            return {"direction": "up", "days_ago": len(values) - 1 - i}
+            return {"direction": "up", "bars_ago": len(values) - 1 - i}
         if curr < 0 and prev >= 0:
-            return {"direction": "down", "days_ago": len(values) - 1 - i}
+            return {"direction": "down", "bars_ago": len(values) - 1 - i}
 
     return None
 
@@ -105,9 +106,9 @@ def detect_macd_crossover(macd_df: pd.DataFrame) -> dict | None:
 def detect_crossover(fast: pd.Series, slow: pd.Series) -> dict | None:
     """Find the most recent crossover between two series (e.g. EMA9 vs EMA21, SMA50 vs SMA200).
 
-    Returns {"direction": "up"|"down", "days_ago": int} or None if no crossover
+    Returns {"direction": "up"|"down", "bars_ago": int} or None if no crossover
     is found. "up" means fast crossed above slow (bullish).
-    "days_ago" is trading bars since the crossover bar.
+    "bars_ago" is bars since the crossover bar.
     """
     diff = (fast - slow).dropna()
     if len(diff) < 2:
@@ -117,9 +118,9 @@ def detect_crossover(fast: pd.Series, slow: pd.Series) -> dict | None:
     for i in range(len(values) - 1, 0, -1):
         curr, prev = values[i], values[i - 1]
         if curr > 0 and prev <= 0:
-            return {"direction": "up", "days_ago": len(values) - 1 - i}
+            return {"direction": "up", "bars_ago": len(values) - 1 - i}
         if curr < 0 and prev >= 0:
-            return {"direction": "down", "days_ago": len(values) - 1 - i}
+            return {"direction": "down", "bars_ago": len(values) - 1 - i}
 
     return None
 
@@ -551,3 +552,22 @@ def compute_multi_symbol(
         results.append(result)
 
     return {"results": results}
+
+
+# Bars each indicator needs before its value means anything. compute_raw_indicators
+# returns None below RSI's 14+1 bars, but between these thresholds some values exist
+# while still being warm-up noise: ADX smooths twice (DX from smoothed DI, then
+# smoothed again), so it only settles around 2x14 bars even though pandas_ta
+# emits a number from 15.
+MIN_BARS = {"RSI": 15, "EMA21": 21, "ADX": 28, "MACD signal": 34}
+
+
+def intraday_bar_warnings(n_bars: int) -> list[str]:
+    """Caveats for indicators that are missing or still warming up at this bar count.
+
+    Empty list means every indicator has enough history.
+    """
+    short = [f"{name} (needs {need}+)" for name, need in MIN_BARS.items() if n_bars < need]
+    if not short:
+        return []
+    return [f"Only {n_bars} bars — not yet reliable: {', '.join(short)}."]
