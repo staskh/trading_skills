@@ -86,31 +86,34 @@ uv run python scripts/intraday_technicals.py SYMBOL [--interval INTERVAL] [--per
 
 - `SYMBOL` - Ticker symbol
 - `--interval` - Bar size: `1m`,`2m`,`5m`,`15m`,`30m`,`60m` (default: `5m`)
-- `--period` - Lookback window: `1d`,`5d` (default: `1d` — today's session only)
+- `--period` - History to compute on: `5d` or `1mo`. Default: `5d` for `1m`–`15m`, `1mo` for `30m`/`60m`
+
+Indicators carry across sessions, as on charting platforms: the script always computes on several prior sessions, so RSI/EMA/MACD/ADX are warmed up at the open instead of restarting from scratch each morning.
 
 ## Output
 
-- `bars` - Number of bars fetched. Early in the session this can be too few for stable indicators.
-- `warnings` - Non-empty when `bars` is too low for RSI (~15+) or MACD's signal line (~35+) to be trustworthy — read this before trusting the numbers, don't just check for `null`.
-- `price` - Current price, and change/change_pct measured from the first bar in the window (i.e. since session/period open, not vs. yesterday's close).
-- `indicators.rsi`, `.macd` (`macd`/`signal`/`histogram`/`prev_histogram`), `.ema` (`ema9`/`ema21`/`crossover`), `.adx` (`adx`/`dmp`/`dmn`) - same fields and interpretation as the daily version, except `ema.crossover` reports age as `bars_ago` and `minutes_ago` (not `days_ago` — a crossover 4 bars back on 5m bars is 20 minutes old, not 4 days).
+- `bars` - Bars the indicators were computed on (all sessions in `period`).
+- `price` - `current`; `prev_close` (the prior session's official close from daily bars; falls back to its last intraday bar); `change`/`change_pct` vs. `prev_close`; `session_date` and `session_bars` for the current session.
+- `warnings` - Names each indicator that doesn't yet have enough bars: RSI 15, EMA21 21, ADX 28, MACD signal 34. With the default `period` this only fires on thin history (new listings, long halts).
+- `indicators.rsi`, `.macd` (`macd`/`signal`/`histogram`/`prev_histogram`), `.adx` (`adx`/`dmp`/`dmn`) - same fields and interpretation as the daily version.
+- `indicators.ema` - `ema9`, `ema21`, and `crossover` with `direction`, `bars_ago` and `crossed_at` (timestamp of the crossover bar, ET). Unlike the daily output it does not use `days_ago`: on intraday bars that field counts bars, and bars × interval is wrong across the overnight gap, so read the age from `crossed_at`.
 
 ## Examples
 
 ```bash
-# Default: 5-minute bars, today's session
+# Default: 5-minute bars, computed on the last 5 sessions
 uv run python scripts/intraday_technicals.py MU
 
 # 15-minute bars for a slightly steadier read
 uv run python scripts/intraday_technicals.py MU --interval 15m
 
-# Include the prior session too (early in a new session, when today alone is too thin)
-uv run python scripts/intraday_technicals.py MU --interval 5m --period 5d
+# Hourly bars (computed on a month of history)
+uv run python scripts/intraday_technicals.py MU --interval 60m
 ```
 
 ## Gotcha
 
-Right after the open there may be only a handful of bars — `compute_raw_indicators` still returns a number for RSI/ADX from whatever it has, it does not withhold output. Check `warnings` (or `bars`) rather than trusting a lone RSI value at 9:35 ET.
+`compute_raw_indicators` returns `null` for an indicator until it has enough bars (RSI and ADX from 15, EMA21 from 21, the MACD signal line from 34), so a null-check catches the missing ones. It does not catch ADX between 15 and 28 bars: `pandas_ta` emits a number there, but ADX smooths twice and that value is still warm-up noise. `warnings` covers that range — read it, not just the nulls.
 
 ---
 

@@ -17,7 +17,6 @@ from trading_skills.technicals import (
     detect_crossover,
     detect_macd_crossover,
     get_earnings_data,
-    interval_minutes,
     intraday_bar_warnings,
 )
 
@@ -703,42 +702,32 @@ class TestCompletedBars:
 
 
 class TestIntradayBarWarnings:
-    """Tests for intraday_bar_warnings — the same-day/next-day monitoring gate.
+    """Tests for intraday_bar_warnings — names each indicator still warming up.
 
-    intraday_technicals.py surfaces these instead of a bare null-check, since
-    compute_raw_indicators returns a number even from too few bars.
+    Thresholds: RSI 15, EMA21 21, ADX 28 (double smoothing), MACD signal 34.
     """
 
-    def test_too_few_for_rsi(self):
-        warnings = intraday_bar_warnings(5)
-        assert len(warnings) == 1
-        assert "RSI/ADX" in warnings[0]
+    def test_below_rsi_names_everything(self):
+        (warning,) = intraday_bar_warnings(10)
+        for name in ("RSI", "EMA21", "ADX", "MACD signal"):
+            assert name in warning
 
-    def test_enough_for_rsi_not_macd(self):
-        warnings = intraday_bar_warnings(20)
-        assert len(warnings) == 1
-        assert "MACD" in warnings[0]
+    def test_adx_still_warming_after_rsi_is_ready(self):
+        (warning,) = intraday_bar_warnings(20)
+        assert "RSI" not in warning
+        assert "ADX (needs 28+)" in warning
+        assert "EMA21" in warning
+
+    def test_only_macd_signal_left(self):
+        (warning,) = intraday_bar_warnings(30)
+        assert "MACD signal" in warning
+        assert "ADX" not in warning
 
     def test_enough_for_everything(self):
-        assert intraday_bar_warnings(50) == []
+        assert intraday_bar_warnings(34) == []
+        assert intraday_bar_warnings(400) == []
 
     def test_boundaries(self):
-        assert intraday_bar_warnings(14) != []
-        assert intraday_bar_warnings(15) != []
-        assert intraday_bar_warnings(34) != []
-        assert intraday_bar_warnings(35) == []
-
-
-class TestIntervalMinutes:
-    def test_minute_intervals(self):
-        assert interval_minutes("1m") == 1
-        assert interval_minutes("5m") == 5
-        assert interval_minutes("60m") == 60
-
-    def test_hour_interval(self):
-        assert interval_minutes("1h") == 60
-
-    def test_daily_and_unknown_return_none(self):
-        assert interval_minutes("1d") is None
-        assert interval_minutes("1wk") is None
-        assert interval_minutes("abc") is None
+        assert "ADX" in intraday_bar_warnings(27)[0]
+        assert "ADX" not in intraday_bar_warnings(28)[0]
+        assert intraday_bar_warnings(33) != []
