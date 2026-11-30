@@ -2,8 +2,10 @@
 # ABOUTME: Evaluates candidates, calculates roll credits/debits, and returns structured data.
 
 import asyncio
+import logging
 import math
 import sys
+from contextlib import contextmanager
 from datetime import datetime
 from math import erf, log, sqrt
 
@@ -20,6 +22,11 @@ from trading_skills.earnings import get_next_earnings_date
 from trading_skills.utils import days_to_expiry, is_trading_now
 
 _DEFAULT_IV = 0.30  # fallback when IV cannot be determined from quotes
+# Seconds to wait for streaming option quotes before using whatever has arrived.
+_QUOTE_WAIT_CAP = 3.0
+# Streaming quotes open at once; IB's default market-data line limit is 100.
+_MAX_STREAM_LINES = 50
+_QUOTE_POLL_INTERVAL = 0.05
 
 
 def _data_delay_label(price_stale: bool, options_stale: bool, live: bool) -> str:
@@ -339,27 +346,151 @@ def _build_quote(t) -> dict:
     }
 
 
-async def get_option_quotes(
+def _received(value) -> bool:
+    return value is not None and not math.isnan(value)
+
+
+def _ticker_ready(ticker, market_open: bool) -> bool:
+    """True once a streaming option ticker has a price and IB's model Greeks.
+
+    During market hours the price is bid and ask (IB sends -1 when a side has no quote);
+    outside them a last trade or previous close is enough.
+    """
+    has_bid_ask = _received(ticker.bid) and _received(ticker.ask)
+    if market_open:
+        priced = has_bid_ask
+    else:
+        priced = has_bid_ask or _received(ticker.last) or _received(ticker.close)
+    return priced and ticker.modelGreeks is not None
+
+
+async def _stream_chunk(ib: IB, contracts: list, market_open: bool, cap: float) -> list:
+    """Stream quotes for contracts until all are ready or `cap` seconds pass, then cancel."""
+    opened = []
+    try:
+        tickers = []
+        for contract in contracts:
+            tickers.append(ib.reqMktData(contract, "", False, False))
+            opened.append(contract)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + cap
+        while not all(_ticker_ready(t, market_open) for t in tickers):
+            if loop.time() >= deadline:
+                break
+            await asyncio.sleep(_QUOTE_POLL_INTERVAL)
+        return tickers
+    finally:
+        for contract in opened:
+            ib.cancelMktData(contract)
+
+
+async def _stream_tickers(
+    ib: IB,
+    contracts: list,
+    market_open: bool,
+    cap: float = _QUOTE_WAIT_CAP,
+    chunk_size: int = _MAX_STREAM_LINES,
+) -> list:
+    """Streaming quotes for qualified contracts, at most `chunk_size` streams open at once.
+
+    IB snapshots wait for every field of every contract (or IB's ~11 s timeout), so one
+    illiquid strike stalls the batch; streaming stops as soon as the needed fields arrive.
+    """
+    tickers = []
+    for i in range(0, len(contracts), chunk_size):
+        chunk = contracts[i : i + chunk_size]
+        tickers.extend(await _stream_chunk(ib, chunk, market_open, cap))
+    return tickers
+
+
+class _UnlistedContractFilter(logging.Filter):
+    """Drops ib_async's "Error 200" and "Unknown contract" lines for unlisted contracts."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not record.getMessage().startswith(("Error 200,", "Unknown contract:"))
+
+
+@contextmanager
+def _quiet_unlisted_contracts():
+    """Silence unlisted-contract log lines while looking up option strikes.
+
+    The chain's strikes are the union across all expiries, so some are not listed on a given
+    expiry; IB rejects those, which is the expected way to learn they don't exist. IB has no
+    fast call that lists one expiry's strikes (a whole-expiry contract-details request takes
+    7-12 s until TWS caches it). Other IB errors still log.
+    """
+    loggers = [logging.getLogger("ib_async.wrapper"), logging.getLogger("ib_async.ib")]
+    unlisted = _UnlistedContractFilter()
+    for logger in loggers:
+        logger.addFilter(unlisted)
+    try:
+        yield
+    finally:
+        for logger in loggers:
+            logger.removeFilter(unlisted)
+
+
+async def _option_contracts(
     ib: IB, symbol: str, expiry: str, strikes: list, right: str, exchange: str | None = None
 ) -> list:
-    """Get quotes for options at given strikes and expiry."""
-    if exchange:
-        qualified = await resolve_fop_contracts(ib, symbol, expiry, strikes, right, exchange)
-        if not qualified:
-            return []
-    else:
+    """Qualified option contracts for those of `strikes` that IB lists on `expiry`."""
+    with _quiet_unlisted_contracts():
+        if exchange:
+            return await resolve_fop_contracts(ib, symbol, expiry, strikes, right, exchange)
         contracts = [Option(symbol, expiry, strike, right, "SMART") for strike in strikes]
         try:
             qualified = await asyncio.wait_for(ib.qualifyContractsAsync(*contracts), timeout=10)
         except asyncio.TimeoutError:
             return []
-        qualified = [c for c in qualified if c is not None]
-        if not qualified:
-            return []
+    return [c for c in qualified if c is not None]
 
-    tickers = await asyncio.wait_for(ib.reqTickersAsync(*qualified), timeout=15)
+
+def _quotes_from_tickers(tickers: list) -> list:
     results = [_build_quote(t) for t in tickers if t.contract is not None]
     return sorted(results, key=lambda x: x["strike"])
+
+
+async def get_option_quotes(
+    ib: IB,
+    symbol: str,
+    expiry: str,
+    strikes: list,
+    right: str,
+    exchange: str | None = None,
+    cap: float = _QUOTE_WAIT_CAP,
+) -> list:
+    """Get quotes for options at given strikes and expiry.
+
+    Waits at most `cap` seconds per batch of streams for quotes to arrive.
+    """
+    contracts = await _option_contracts(ib, symbol, expiry, strikes, right, exchange)
+    if not contracts:
+        return []
+    tickers = await _stream_tickers(ib, contracts, is_trading_now(), cap, _MAX_STREAM_LINES)
+    return _quotes_from_tickers(tickers)
+
+
+async def _quote_expiries(
+    ib: IB, symbol: str, expiries: list, strikes: list, right: str, exchange: str | None = None
+) -> dict:
+    """Quotes per expiry, {expiry: quotes} in `expiries` order.
+
+    Contracts for all expiries are looked up concurrently, then streamed together in
+    chunks of _MAX_STREAM_LINES so IB's market-data line limit is never exceeded.
+    """
+    contracts_by_exp = await asyncio.gather(
+        *(_option_contracts(ib, symbol, exp, strikes, right, exchange) for exp in expiries)
+    )
+    contracts = [c for exp_contracts in contracts_by_exp for c in exp_contracts]
+    tickers = await _stream_tickers(
+        ib, contracts, is_trading_now(), _QUOTE_WAIT_CAP, _MAX_STREAM_LINES
+    )
+    quotes = {}
+    start = 0
+    for exp, exp_contracts in zip(expiries, contracts_by_exp):
+        quotes[exp] = _quotes_from_tickers(tickers[start : start + len(exp_contracts)])
+        start += len(exp_contracts)
+    return quotes
 
 
 def evaluate_short_candidates(
@@ -499,8 +630,8 @@ async def _find_roll(ib, symbol, current_position, chain_params, exchange, iv_mu
     # Fetch quotes for each target expiration
     roll_data = {}
     right = current_position["right"]
-    for exp in future_exps:
-        quotes = await get_option_quotes(ib, symbol, exp, target_strikes, right, exchange)
+    quotes_by_exp = await _quote_expiries(ib, symbol, future_exps, target_strikes, right, exchange)
+    for exp, quotes in quotes_by_exp.items():
         # Exclude rolling into the exact same (expiry, strike) already held.
         if exp == current_exp:
             quotes = [q for q in quotes if q["strike"] != current_position["strike"]]
@@ -564,8 +695,8 @@ async def _find_spread(ib, symbol, long_option, right, chain_params, exchange):
 
     # Fetch quotes and evaluate candidates
     candidates_by_expiry = {}
-    for exp in target_exps:
-        quotes = await get_option_quotes(ib, symbol, exp, target_strikes, right, exchange)
+    quotes_by_exp = await _quote_expiries(ib, symbol, target_exps, target_strikes, right, exchange)
+    for exp, quotes in quotes_by_exp.items():
         dte = days_to_expiry(exp)
         candidates = evaluate_short_candidates(quotes, underlying_price, right, dte)
         if candidates:
@@ -623,8 +754,8 @@ async def _find_new_short(
 
     # Fetch quotes and evaluate candidates
     candidates_by_expiry = {}
-    for exp in future_exps:
-        quotes = await get_option_quotes(ib, symbol, exp, target_strikes, right, exchange)
+    quotes_by_exp = await _quote_expiries(ib, symbol, future_exps, target_strikes, right, exchange)
+    for exp, quotes in quotes_by_exp.items():
         dte = days_to_expiry(exp)
         candidates = evaluate_short_candidates(quotes, underlying_price, right, dte)
         if candidates:
