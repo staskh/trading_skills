@@ -38,20 +38,10 @@ def _format_et(ts: pd.Timestamp) -> str:
 
 
 def _crossover(raw_cross: dict | None, index: pd.DatetimeIndex) -> dict | None:
-    """Re-express the shared crossover helper's age as bars plus the crossover bar's time.
-
-    detect_crossover counts bars but names the field "days_ago", which is only true
-    on daily bars. Bars x interval would also be wrong across the overnight gap, so
-    the crossover is located by its bar timestamp instead.
-    """
+    """Add the crossover bar's exchange-local timestamp, including across session gaps."""
     if raw_cross is None:
         return None
-    bars_ago = raw_cross["days_ago"]
-    return {
-        "direction": raw_cross["direction"],
-        "bars_ago": bars_ago,
-        "crossed_at": _format_et(index[-1 - bars_ago]),
-    }
+    return {**raw_cross, "crossed_at": _format_et(index[-1 - raw_cross["bars_ago"]])}
 
 
 def prior_session_close(daily: pd.DataFrame, session_date) -> float | None:

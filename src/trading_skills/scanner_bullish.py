@@ -25,8 +25,8 @@ def _score_dual_crossover(
 
     ema_dir = ema_xover["direction"]
     macd_dir = macd_xover["direction"]
-    ema_days = ema_xover["days_ago"]
-    macd_days = macd_xover["days_ago"]
+    ema_days = ema_xover["bars_ago"]
+    macd_days = macd_xover["bars_ago"]
 
     if ema_dir != macd_dir:
         signal = (

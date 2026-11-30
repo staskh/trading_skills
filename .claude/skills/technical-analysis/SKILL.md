@@ -39,14 +39,14 @@ Multiple symbols returns:
 
 - `indicators.macd.crossover` - Most recent MACD line/signal crossover, or `null`:
   - `direction` - `"up"` (MACD crossed above signal = bullish) or `"down"` (crossed below = bearish)
-  - `days_ago` - Trading bars since the crossover (0 = happened on the most recent bar)
+  - `bars_ago` - Bars since the crossover (0 = happened on the most recent bar); trading days on the default daily bars
 - `indicators.ema.crossover` - Most recent EMA9/EMA21 crossover (same shape; `null` if none).
   `indicators.ema` also reports `ema9` and `ema21` alongside `ema12`/`ema26`.
 
 ## Interpretation
 
 - RSI > 70 = overbought, RSI < 30 = oversold
-- MACD crossover = momentum shift; `crossover.days_ago` of 0-5 = fresh signal
+- MACD crossover = momentum shift; `crossover.bars_ago` of 0-5 = fresh signal
 - EMA9/21 crossover confirms short-term momentum; MACD typically leads, EMA confirms
 - Price near Bollinger Band = potential reversal
 - Golden cross (SMA20 > SMA50) = bullish
@@ -96,7 +96,7 @@ Indicators carry across sessions, as on charting platforms: the script always co
 - `price` - `current`; `prev_close` (the prior session's official close from daily bars; falls back to its last intraday bar); `change`/`change_pct` vs. `prev_close`; `session_date` and `session_bars` for the current session.
 - `warnings` - Names each indicator that doesn't yet have enough bars: RSI 15, EMA21 21, ADX 28, MACD signal 34. With the default `period` this only fires on thin history (new listings, long halts).
 - `indicators.rsi`, `.macd` (`macd`/`signal`/`histogram`/`prev_histogram`), `.adx` (`adx`/`dmp`/`dmn`) - same fields and interpretation as the daily version.
-- `indicators.ema` - `ema9`, `ema21`, and `crossover` with `direction`, `bars_ago` and `crossed_at` (timestamp of the crossover bar, ET). Unlike the daily output it does not use `days_ago`: on intraday bars that field counts bars, and bars × interval is wrong across the overnight gap, so read the age from `crossed_at`.
+- `indicators.ema` - `ema9`, `ema21`, and `crossover` with `direction`, `bars_ago` and `crossed_at` (timestamp of the crossover bar, ET). Use `crossed_at` for elapsed time across session gaps.
 
 ## Examples
 

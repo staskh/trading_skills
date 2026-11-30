@@ -52,7 +52,7 @@ class TestComputeIndicators:
         assert "crossover" in macd
         if macd["crossover"] is not None:
             assert macd["crossover"]["direction"] in ("up", "down")
-            assert isinstance(macd["crossover"]["days_ago"], int)
+            assert isinstance(macd["crossover"]["bars_ago"], int)
 
     def test_ema_output_includes_crossover(self):
         result = compute_indicators("AAPL", period="6mo")
@@ -62,7 +62,7 @@ class TestComputeIndicators:
         assert "crossover" in ema
         if ema["crossover"] is not None:
             assert ema["crossover"]["direction"] in ("up", "down")
-            assert isinstance(ema["crossover"]["days_ago"], int)
+            assert isinstance(ema["crossover"]["bars_ago"], int)
 
     def test_bollinger_bands(self):
         result = compute_indicators("AAPL", period="3mo")
@@ -270,7 +270,7 @@ class TestDetectMacdCrossover:
             }
         )
         result = detect_macd_crossover(df)
-        assert result == {"direction": "up", "days_ago": 0}
+        assert result == {"direction": "up", "bars_ago": 0}
 
     def test_column_order_independent(self):
         # Columns selected by name, so declaration order must not matter.
@@ -282,28 +282,28 @@ class TestDetectMacdCrossover:
             }
         )
         result = detect_macd_crossover(df)
-        assert result == {"direction": "down", "days_ago": 0}
+        assert result == {"direction": "down", "bars_ago": 0}
 
     def test_detects_up_crossover(self):
         df = self._make_macd_df([-2.0, -1.0, 1.0, 2.0])
         result = detect_macd_crossover(df)
         assert result is not None
         assert result["direction"] == "up"
-        assert result["days_ago"] == 1
+        assert result["bars_ago"] == 1
 
     def test_detects_down_crossover(self):
         df = self._make_macd_df([2.0, 1.0, -1.0, -2.0])
         result = detect_macd_crossover(df)
         assert result is not None
         assert result["direction"] == "down"
-        assert result["days_ago"] == 1
+        assert result["bars_ago"] == 1
 
     def test_crossover_at_current_bar(self):
         df = self._make_macd_df([-1.0, 1.0])
         result = detect_macd_crossover(df)
         assert result is not None
         assert result["direction"] == "up"
-        assert result["days_ago"] == 0
+        assert result["bars_ago"] == 0
 
     def test_returns_most_recent_crossover(self):
         # Two crossovers: down at index 2, up at index 3 (most recent)
@@ -311,7 +311,7 @@ class TestDetectMacdCrossover:
         result = detect_macd_crossover(df)
         assert result is not None
         assert result["direction"] == "up"
-        assert result["days_ago"] == 0
+        assert result["bars_ago"] == 0
 
     def test_no_crossover_all_positive(self):
         df = self._make_macd_df([1.0, 2.0, 3.0, 4.0])
@@ -328,7 +328,7 @@ class TestDetectMacdCrossover:
         result = detect_macd_crossover(df)
         assert result is not None
         assert result["direction"] == "up"
-        assert result["days_ago"] == 0
+        assert result["bars_ago"] == 0
 
     def test_too_short_returns_none(self):
         df = self._make_macd_df([1.0])
@@ -354,7 +354,7 @@ class TestDetectEmaCrossover:
         result = detect_crossover(ema9, ema21)
         assert result is not None
         assert result["direction"] == "up"
-        assert result["days_ago"] == 1
+        assert result["bars_ago"] == 1
 
     def test_detects_down_crossover(self):
         # ema9 crosses below ema21
@@ -363,7 +363,7 @@ class TestDetectEmaCrossover:
         result = detect_crossover(ema9, ema21)
         assert result is not None
         assert result["direction"] == "down"
-        assert result["days_ago"] == 1
+        assert result["bars_ago"] == 1
 
     def test_crossover_at_current_bar(self):
         ema9 = self._make_series([9.0, 11.0])
@@ -371,7 +371,7 @@ class TestDetectEmaCrossover:
         result = detect_crossover(ema9, ema21)
         assert result is not None
         assert result["direction"] == "up"
-        assert result["days_ago"] == 0
+        assert result["bars_ago"] == 0
 
     def test_returns_most_recent_crossover(self):
         # Two crossovers: down at index 2, up at index 3
@@ -380,7 +380,7 @@ class TestDetectEmaCrossover:
         result = detect_crossover(ema9, ema21)
         assert result is not None
         assert result["direction"] == "up"
-        assert result["days_ago"] == 0
+        assert result["bars_ago"] == 0
 
     def test_no_crossover_ema9_always_above(self):
         ema9 = self._make_series([11.0, 12.0, 13.0, 14.0])
@@ -400,7 +400,7 @@ class TestDetectEmaCrossover:
         result = detect_crossover(ema9, ema21)
         assert result is not None
         assert result["direction"] == "up"
-        assert result["days_ago"] == 0
+        assert result["bars_ago"] == 0
 
     def test_too_short_returns_none(self):
         ema9 = self._make_series([11.0])
@@ -467,8 +467,8 @@ class TestComputeRawIndicators:
         xover = raw["ema_crossover"]
         if xover is not None:
             assert xover["direction"] in ("up", "down")
-            assert isinstance(xover["days_ago"], int)
-            assert xover["days_ago"] >= 0
+            assert isinstance(xover["bars_ago"], int)
+            assert xover["bars_ago"] >= 0
 
     def test_macd_crossover_structure(self):
         df = self._make_df()
@@ -476,8 +476,8 @@ class TestComputeRawIndicators:
         xover = raw["macd_crossover"]
         if xover is not None:
             assert xover["direction"] in ("up", "down")
-            assert isinstance(xover["days_ago"], int)
-            assert xover["days_ago"] >= 0
+            assert isinstance(xover["bars_ago"], int)
+            assert xover["bars_ago"] >= 0
 
     def test_rsi_in_range(self):
         df = self._make_df()
@@ -557,7 +557,7 @@ class TestTrendIndicators:
         close = np.full(300, 100.0)
         close[287:] = 50.0
         raw = compute_raw_indicators(_ohlcv(close))
-        assert raw["sma_cross"] == {"direction": "down", "days_ago": 12}
+        assert raw["sma_cross"] == {"direction": "down", "bars_ago": 12}
         assert raw["sma200"] == pytest.approx(close[-200:].mean())
 
     def test_closes_below_sma50_counts_last_five(self):

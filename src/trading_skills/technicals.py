@@ -80,8 +80,9 @@ def detect_macd_crossover(macd_df: pd.DataFrame) -> dict | None:
     """Find the most recent MACD crossover in a pandas-ta macd() DataFrame.
 
     Scans the histogram column (MACD line minus signal) for sign changes.
-    Returns {"direction": "up"|"down", "days_ago": int} or None if no
-    crossover is found. "days_ago" is trading bars since the crossover bar.
+    Returns {"direction": "up"|"down", "bars_ago": int} or None if no
+    crossover is found. "bars_ago" counts bars of whatever size the series has
+    (trading days on daily bars, 5-minute steps on 5m bars).
     """
     if macd_df is None or macd_df.empty:
         return None
@@ -95,9 +96,9 @@ def detect_macd_crossover(macd_df: pd.DataFrame) -> dict | None:
     for i in range(len(values) - 1, 0, -1):
         curr, prev = values[i], values[i - 1]
         if curr > 0 and prev <= 0:
-            return {"direction": "up", "days_ago": len(values) - 1 - i}
+            return {"direction": "up", "bars_ago": len(values) - 1 - i}
         if curr < 0 and prev >= 0:
-            return {"direction": "down", "days_ago": len(values) - 1 - i}
+            return {"direction": "down", "bars_ago": len(values) - 1 - i}
 
     return None
 
@@ -105,9 +106,9 @@ def detect_macd_crossover(macd_df: pd.DataFrame) -> dict | None:
 def detect_crossover(fast: pd.Series, slow: pd.Series) -> dict | None:
     """Find the most recent crossover between two series (e.g. EMA9 vs EMA21, SMA50 vs SMA200).
 
-    Returns {"direction": "up"|"down", "days_ago": int} or None if no crossover
+    Returns {"direction": "up"|"down", "bars_ago": int} or None if no crossover
     is found. "up" means fast crossed above slow (bullish).
-    "days_ago" is trading bars since the crossover bar.
+    "bars_ago" is bars since the crossover bar.
     """
     diff = (fast - slow).dropna()
     if len(diff) < 2:
@@ -117,9 +118,9 @@ def detect_crossover(fast: pd.Series, slow: pd.Series) -> dict | None:
     for i in range(len(values) - 1, 0, -1):
         curr, prev = values[i], values[i - 1]
         if curr > 0 and prev <= 0:
-            return {"direction": "up", "days_ago": len(values) - 1 - i}
+            return {"direction": "up", "bars_ago": len(values) - 1 - i}
         if curr < 0 and prev >= 0:
-            return {"direction": "down", "days_ago": len(values) - 1 - i}
+            return {"direction": "down", "bars_ago": len(values) - 1 - i}
 
     return None
 

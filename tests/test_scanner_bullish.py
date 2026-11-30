@@ -12,8 +12,8 @@ from trading_skills.scanner_bullish import (
 class TestScoreDualCrossover:
     """Tests for dual crossover confirmation scoring — pure logic, no live data."""
 
-    def _xover(self, direction, days_ago):
-        return {"direction": direction, "days_ago": days_ago}
+    def _xover(self, direction, bars_ago):
+        return {"direction": direction, "bars_ago": bars_ago}
 
     # --- both up ---
     def test_both_up_fresh_gives_plus_one(self):
@@ -128,8 +128,8 @@ class TestComputeBullishScore:
         xover = result["ema_crossover"]
         if xover is not None:
             assert xover["direction"] in ("up", "down")
-            assert isinstance(xover["days_ago"], int)
-            assert xover["days_ago"] >= 0
+            assert isinstance(xover["bars_ago"], int)
+            assert xover["bars_ago"] >= 0
 
     def test_has_macd_crossover_field(self):
         result = compute_bullish_score("AAPL")
@@ -142,8 +142,8 @@ class TestComputeBullishScore:
         xover = result["macd_crossover"]
         if xover is not None:
             assert xover["direction"] in ("up", "down")
-            assert isinstance(xover["days_ago"], int)
-            assert xover["days_ago"] >= 0
+            assert isinstance(xover["bars_ago"], int)
+            assert xover["bars_ago"] >= 0
 
     def test_invalid_symbol_returns_none(self):
         result = compute_bullish_score("INVALIDXYZ123")
