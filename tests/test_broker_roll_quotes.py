@@ -8,7 +8,7 @@ import pytest
 from ib_async import ContractDetails, Option, OptionComputation, Ticker
 
 from trading_skills.broker import roll
-from trading_skills.broker.roll import _stream_tickers, get_option_quotes
+from trading_skills.broker.roll import _quote_expiries, _stream_tickers, get_option_quotes
 
 EXPIRY = "20261218"
 GREEKS = OptionComputation(0, impliedVol=0.3, delta=0.4)
@@ -17,13 +17,21 @@ GREEKS = OptionComputation(0, impliedVol=0.3, delta=0.4)
 class StreamingIB:
     """Stands in for IB's streaming market data.
 
-    `fills` maps a strike to the ticker fields IB will deliver for it after `delay` seconds;
-    strikes missing from `fills` never receive any data. Records open and cancelled streams.
+    `fills` maps a strike to the ticker fields IB will deliver for it after `delay` seconds
+    (or `delays[expiry]`); strikes missing from `fills` never receive any data. Records open
+    and cancelled streams.
     """
 
-    def __init__(self, fills: dict, delay: float = 0.05, listed: list | None = None):
+    def __init__(
+        self,
+        fills: dict,
+        delay: float = 0.05,
+        listed: list | None = None,
+        delays: dict | None = None,
+    ):
         self.fills = fills
         self.delay = delay
+        self.delays = delays or {}
         self.listed = listed
         self.open = set()
         self.max_open = 0
@@ -31,11 +39,12 @@ class StreamingIB:
 
     def reqMktData(self, contract, *args):
         ticker = Ticker(contract=contract)
-        self.open.add(contract.strike)
+        self.open.add(self._key(contract))
         self.max_open = max(self.max_open, len(self.open))
         fields = self.fills.get(contract.strike)
         if fields is not None:
-            asyncio.get_running_loop().call_later(self.delay, self._fill, ticker, fields)
+            delay = self.delays.get(contract.lastTradeDateOrContractMonth, self.delay)
+            asyncio.get_running_loop().call_later(delay, self._fill, ticker, fields)
         return ticker
 
     @staticmethod
@@ -43,8 +52,12 @@ class StreamingIB:
         for name, value in fields.items():
             setattr(ticker, name, value)
 
+    @staticmethod
+    def _key(contract):
+        return contract.lastTradeDateOrContractMonth, contract.strike
+
     def cancelMktData(self, contract):
-        self.open.discard(contract.strike)
+        self.open.discard(self._key(contract))
         self.cancelled.append(contract.strike)
 
     async def qualifyContractsAsync(self, *contracts):
@@ -191,3 +204,35 @@ class TestGetOptionQuotesStreaming:
         assert [q["strike"] for q in quotes] == [100.0, 105.0]
         assert quotes[0]["bid"] == 1.0
         assert quotes[1]["mid"] == 0
+
+
+class TestQuoteExpiries:
+    async def test_expiries_are_quoted_concurrently(self, monkeypatch):
+        monkeypatch.setattr(roll, "is_trading_now", lambda: True)
+        expiries = ["20261204", "20261211", "20261218"]
+        ib = StreamingIB({100.0: live(), 105.0: live()}, delay=0.3)
+        start = time.perf_counter()
+        await _quote_expiries(ib, "TEST", expiries, [100.0, 105.0], "C")
+        assert time.perf_counter() - start < 0.6
+
+    async def test_keeps_expiry_order_when_later_expiry_finishes_first(self, monkeypatch):
+        monkeypatch.setattr(roll, "is_trading_now", lambda: True)
+        expiries = ["20261204", "20261211", "20261218"]
+        delays = {"20261204": 0.3, "20261211": 0.2, "20261218": 0.05}
+        ib = StreamingIB({100.0: live()}, delays=delays)
+        quotes = await _quote_expiries(ib, "TEST", expiries, [100.0], "C")
+        assert list(quotes) == expiries
+        assert [q[0]["expiry"] for q in quotes.values()] == expiries
+
+    async def test_streams_pack_expiries_up_to_the_line_limit(self, monkeypatch):
+        """30 strikes x 4 expiries = 120 contracts stream as 50 + 50 + 20, never more than 50."""
+        monkeypatch.setattr(roll, "is_trading_now", lambda: True)
+        monkeypatch.setattr(roll, "_MAX_STREAM_LINES", 50)
+        strikes = [float(s) for s in range(100, 130)]
+        expiries = ["20261204", "20261211", "20261218", "20261224"]
+        ib = StreamingIB({s: live() for s in strikes})
+        quotes = await _quote_expiries(ib, "TEST", expiries, strikes, "C")
+        assert ib.max_open == 50
+        assert all(len(q) == 30 for q in quotes.values())
+        assert all(q["expiry"] == exp for exp, qs in quotes.items() for q in qs)
+        assert ib.open == set()

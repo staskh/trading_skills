@@ -401,6 +401,25 @@ async def _stream_tickers(
     return tickers
 
 
+async def _option_contracts(
+    ib: IB, symbol: str, expiry: str, strikes: list, right: str, exchange: str | None = None
+) -> list:
+    """Qualified option contracts for the given strikes and expiry."""
+    if exchange:
+        return await resolve_fop_contracts(ib, symbol, expiry, strikes, right, exchange)
+    contracts = [Option(symbol, expiry, strike, right, "SMART") for strike in strikes]
+    try:
+        qualified = await asyncio.wait_for(ib.qualifyContractsAsync(*contracts), timeout=10)
+    except asyncio.TimeoutError:
+        return []
+    return [c for c in qualified if c is not None]
+
+
+def _quotes_from_tickers(tickers: list) -> list:
+    results = [_build_quote(t) for t in tickers if t.contract is not None]
+    return sorted(results, key=lambda x: x["strike"])
+
+
 async def get_option_quotes(
     ib: IB,
     symbol: str,
@@ -414,23 +433,34 @@ async def get_option_quotes(
 
     Waits at most `cap` seconds per batch of streams for quotes to arrive.
     """
-    if exchange:
-        qualified = await resolve_fop_contracts(ib, symbol, expiry, strikes, right, exchange)
-        if not qualified:
-            return []
-    else:
-        contracts = [Option(symbol, expiry, strike, right, "SMART") for strike in strikes]
-        try:
-            qualified = await asyncio.wait_for(ib.qualifyContractsAsync(*contracts), timeout=10)
-        except asyncio.TimeoutError:
-            return []
-        qualified = [c for c in qualified if c is not None]
-        if not qualified:
-            return []
+    contracts = await _option_contracts(ib, symbol, expiry, strikes, right, exchange)
+    if not contracts:
+        return []
+    tickers = await _stream_tickers(ib, contracts, is_trading_now(), cap, _MAX_STREAM_LINES)
+    return _quotes_from_tickers(tickers)
 
-    tickers = await _stream_tickers(ib, qualified, is_trading_now(), cap)
-    results = [_build_quote(t) for t in tickers if t.contract is not None]
-    return sorted(results, key=lambda x: x["strike"])
+
+async def _quote_expiries(
+    ib: IB, symbol: str, expiries: list, strikes: list, right: str, exchange: str | None = None
+) -> dict:
+    """Quotes per expiry, {expiry: quotes} in `expiries` order.
+
+    Contracts for all expiries are looked up concurrently, then streamed together in
+    chunks of _MAX_STREAM_LINES so IB's market-data line limit is never exceeded.
+    """
+    contracts_by_exp = await asyncio.gather(
+        *(_option_contracts(ib, symbol, exp, strikes, right, exchange) for exp in expiries)
+    )
+    contracts = [c for exp_contracts in contracts_by_exp for c in exp_contracts]
+    tickers = await _stream_tickers(
+        ib, contracts, is_trading_now(), _QUOTE_WAIT_CAP, _MAX_STREAM_LINES
+    )
+    quotes = {}
+    start = 0
+    for exp, exp_contracts in zip(expiries, contracts_by_exp):
+        quotes[exp] = _quotes_from_tickers(tickers[start : start + len(exp_contracts)])
+        start += len(exp_contracts)
+    return quotes
 
 
 def evaluate_short_candidates(
@@ -570,8 +600,8 @@ async def _find_roll(ib, symbol, current_position, chain_params, exchange, iv_mu
     # Fetch quotes for each target expiration
     roll_data = {}
     right = current_position["right"]
-    for exp in future_exps:
-        quotes = await get_option_quotes(ib, symbol, exp, target_strikes, right, exchange)
+    quotes_by_exp = await _quote_expiries(ib, symbol, future_exps, target_strikes, right, exchange)
+    for exp, quotes in quotes_by_exp.items():
         # Exclude rolling into the exact same (expiry, strike) already held.
         if exp == current_exp:
             quotes = [q for q in quotes if q["strike"] != current_position["strike"]]
@@ -635,8 +665,8 @@ async def _find_spread(ib, symbol, long_option, right, chain_params, exchange):
 
     # Fetch quotes and evaluate candidates
     candidates_by_expiry = {}
-    for exp in target_exps:
-        quotes = await get_option_quotes(ib, symbol, exp, target_strikes, right, exchange)
+    quotes_by_exp = await _quote_expiries(ib, symbol, target_exps, target_strikes, right, exchange)
+    for exp, quotes in quotes_by_exp.items():
         dte = days_to_expiry(exp)
         candidates = evaluate_short_candidates(quotes, underlying_price, right, dte)
         if candidates:
@@ -694,8 +724,8 @@ async def _find_new_short(
 
     # Fetch quotes and evaluate candidates
     candidates_by_expiry = {}
-    for exp in future_exps:
-        quotes = await get_option_quotes(ib, symbol, exp, target_strikes, right, exchange)
+    quotes_by_exp = await _quote_expiries(ib, symbol, future_exps, target_strikes, right, exchange)
+    for exp, quotes in quotes_by_exp.items():
         dte = days_to_expiry(exp)
         candidates = evaluate_short_candidates(quotes, underlying_price, right, dte)
         if candidates:
