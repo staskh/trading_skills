@@ -8,7 +8,11 @@ from datetime import datetime, timezone
 import pytest
 from ib_async import Option, OptionComputation, PortfolioItem, Stock, Ticker
 
-from trading_skills.broker.portfolio_detail import get_portfolio_detail, position_detail
+from trading_skills.broker.portfolio_detail import (
+    get_portfolio_detail,
+    load_account_updates,
+    position_detail,
+)
 
 NAN = math.nan
 QUOTE_TIME = datetime(2026, 12, 7, 15, 30, tzinfo=timezone.utc)
@@ -221,3 +225,25 @@ def test_timestamps_are_new_york_time():
     assert detail["quote_time"].isoformat() == "2026-12-07T10:30:00-05:00"
     assert detail["last_trade_at"].isoformat() == "2026-12-07T10:29:58-05:00"
     assert detail["underlying_quote_time"].isoformat() == "2026-12-07T10:30:00-05:00"
+
+
+class _AccountsIB:
+    """IB stand-in whose account updates already arrived for `loaded` accounts."""
+
+    def __init__(self, loaded):
+        self.loaded = set(loaded)
+        self.requested = []
+
+    def accountValues(self, account):
+        return ["value"] if account in self.loaded else []
+
+    async def reqAccountUpdatesAsync(self, account):
+        self.requested.append(account)
+        self.loaded.add(account)
+
+
+def test_account_updates_requested_only_for_accounts_not_yet_loaded():
+    """Re-requesting a loaded account hangs: TWS sends no second download end."""
+    ib = _AccountsIB(loaded=["U1"])
+    asyncio.run(load_account_updates(ib, ["U1", "U2"], timeout=1.0))
+    assert ib.requested == ["U2"]

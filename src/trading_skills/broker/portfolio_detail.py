@@ -126,6 +126,19 @@ def position_detail(
     }
 
 
+async def load_account_updates(ib, accounts: list[str], timeout: float) -> None:
+    """Load positions for `accounts` whose updates have not arrived yet.
+
+    Connecting to a single-account TWS already loads that account, and requesting it again
+    waits for a download-end message TWS does not resend.
+    """
+    for account in accounts:
+        if not ib.accountValues(account):
+            await fetch_with_timeout(
+                ib.reqAccountUpdatesAsync(account), timeout=timeout, default=None
+            )
+
+
 async def get_portfolio_detail(port: int = 7496, timeout: float = 30.0) -> dict:
     """Snapshot every open position of every account this TWS instance manages.
 
@@ -136,12 +149,8 @@ async def get_portfolio_detail(port: int = 7496, timeout: float = 30.0) -> dict:
         async with ib_connection(port, CLIENT_IDS["portfolio_detail"]) as ib:
             ib.reqMarketDataType(MARKET_DATA_TYPE)
             accounts = ib.managedAccounts()
-            items = []
-            for account in accounts:
-                await fetch_with_timeout(
-                    ib.reqAccountUpdatesAsync(account), timeout=timeout, default=None
-                )
-                items.extend(i for i in ib.portfolio(account) if i.position)
+            await load_account_updates(ib, accounts, timeout)
+            items = [i for account in accounts for i in ib.portfolio(account) if i.position]
             con_ids = list(dict.fromkeys(i.contract.conId for i in items))
             qualified = []
             if con_ids:
