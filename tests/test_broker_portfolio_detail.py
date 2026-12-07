@@ -130,6 +130,8 @@ def test_option_position_has_every_field():
         "ask_delta": 0.21,
         "last_iv": 0.25,
         "last_delta": 0.2,
+        "underlying_price": None,
+        "underlying_quote_time": None,
     }
 
 
@@ -193,3 +195,21 @@ def test_no_quote_marker_is_missing_not_a_price():
     assert detail["bid"] is None and detail["ask"] is None and detail["last"] is None
     assert detail["mid"] is None
     assert detail["bid_size"] == 0.0
+
+
+def test_underlying_price_and_time_from_the_underlying_quote():
+    underlying = _ticker(Stock("AAPL", "SMART", "USD"), time=QUOTE_TIME, bid=348.0, ask=348.2)
+    underlying.last = 348.1
+    detail = position_detail(_option_item(), _option_ticker(), underlying)
+    assert detail["underlying_price"] == 348.1
+    assert detail["underlying_quote_time"] == QUOTE_TIME
+
+
+def test_underlying_price_falls_back_to_the_close():
+    underlying = _ticker(Stock("AAPL", "SMART", "USD"), time=QUOTE_TIME, close=346.31)
+    assert position_detail(_option_item(), None, underlying)["underlying_price"] == 346.31
+
+
+def test_no_underlying_quote_leaves_it_empty():
+    detail = position_detail(_option_item(), _option_ticker())
+    assert detail["underlying_price"] is None and detail["underlying_quote_time"] is None

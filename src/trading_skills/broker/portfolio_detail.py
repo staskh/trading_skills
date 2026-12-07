@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from ib_async import Contract, OptionComputation, PortfolioItem, Ticker
 
-from trading_skills.broker.connection import CLIENT_IDS, ib_connection
+from trading_skills.broker.connection import CLIENT_IDS, fetch_spot_tickers, ib_connection
 from trading_skills.utils import fetch_with_timeout, generated_at_str
 
 # 4 = live when the market is open, frozen (last session's close) when it isn't, and
@@ -45,9 +45,20 @@ def _greeks(prefix: str, greeks: OptionComputation | None) -> dict:
     }
 
 
-def position_detail(item: PortfolioItem, ticker: Ticker | None) -> dict:
+def _underlying_price(underlying: Ticker | None) -> float | None:
+    """The underlying's last price within its bid/ask, else its mid, else its last close."""
+    if underlying is None:
+        return None
+    price = _price(underlying.marketPrice())
+    return price if price is not None and price > 0 else _price(underlying.close)
+
+
+def position_detail(
+    item: PortfolioItem, ticker: Ticker | None, underlying: Ticker | None = None
+) -> dict:
     """One position as a flat dict: contract, position and P&L from TWS, then the quote and
-    greeks from `ticker` (None when no quote came back). Missing values are None."""
+    greeks from `ticker` and the underlying's price from `underlying` (None when no quote
+    came back). Missing values are None."""
     c = item.contract
     multiplier = _num(c.multiplier) if c.multiplier else 1.0
     is_option = c.secType in ("OPT", "FOP")
@@ -105,6 +116,8 @@ def position_detail(item: PortfolioItem, ticker: Ticker | None) -> dict:
         **_greeks("bid_", t.bidGreeks if t else None),
         **_greeks("ask_", t.askGreeks if t else None),
         **_greeks("last_", t.lastGreeks if t else None),
+        "underlying_price": _underlying_price(underlying),
+        "underlying_quote_time": underlying.time if underlying else None,
     }
 
 
@@ -140,7 +153,13 @@ async def get_portfolio_detail(port: int = 7496, timeout: float = 30.0) -> dict:
                     default=[],
                 )
             by_con_id = {t.contract.conId: t for t in tickers or []}
-            positions = [position_detail(i, by_con_id.get(i.contract.conId)) for i in items]
+            spots = await fetch_spot_tickers(
+                ib, sorted({i.contract.symbol for i in items}), timeout=timeout
+            )
+            positions = [
+                position_detail(i, by_con_id.get(i.contract.conId), spots.get(i.contract.symbol))
+                for i in items
+            ]
             return {
                 "connected": True,
                 "port": port,
