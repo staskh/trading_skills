@@ -38,6 +38,11 @@ def _expiry(raw: str) -> str | None:
     return raw
 
 
+def _ny(moment: datetime | None) -> datetime | None:
+    """`moment` in New York time; IB stamps quotes in UTC."""
+    return moment.astimezone(NY) if moment else None
+
+
 def _greeks(prefix: str, greeks: OptionComputation | None) -> dict:
     return {
         f"{prefix}iv": _num(greeks.impliedVol) if greeks else None,
@@ -88,7 +93,7 @@ def position_detail(
         "unrealized_pnl": _num(item.unrealizedPNL),
         "realized_pnl": _num(item.realizedPNL),
         "market_data_type": t.marketDataType if t else None,
-        "quote_time": t.time if t else None,
+        "quote_time": _ny(t.time) if t else None,
         "bid": bid,
         "bid_size": _num(t.bidSize) if t else None,
         "ask": ask,
@@ -96,7 +101,7 @@ def position_detail(
         "mid": round((bid + ask) / 2, 6) if bid and ask and bid > 0 and ask > 0 else None,
         "last": _price(t.last) if t else None,
         "last_size": _num(t.lastSize) if t else None,
-        "last_trade_at": t.lastTimestamp if t else None,
+        "last_trade_at": _ny(t.lastTimestamp) if t else None,
         "close": _num(t.close) if t else None,
         "open": _num(t.open) if t else None,
         "high": _num(t.high) if t else None,
@@ -117,7 +122,7 @@ def position_detail(
         **_greeks("ask_", t.askGreeks if t else None),
         **_greeks("last_", t.lastGreeks if t else None),
         "underlying_price": _underlying_price(underlying),
-        "underlying_quote_time": underlying.time if underlying else None,
+        "underlying_quote_time": _ny(underlying.time) if underlying else None,
     }
 
 

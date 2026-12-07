@@ -213,3 +213,11 @@ def test_underlying_price_falls_back_to_the_close():
 def test_no_underlying_quote_leaves_it_empty():
     detail = position_detail(_option_item(), _option_ticker())
     assert detail["underlying_price"] is None and detail["underlying_quote_time"] is None
+
+
+def test_timestamps_are_new_york_time():
+    underlying = _ticker(Stock("AAPL", "SMART", "USD"), time=QUOTE_TIME, close=346.31)
+    detail = position_detail(_option_item(), _option_ticker(), underlying)
+    assert detail["quote_time"].isoformat() == "2026-12-07T10:30:00-05:00"
+    assert detail["last_trade_at"].isoformat() == "2026-12-07T10:29:58-05:00"
+    assert detail["underlying_quote_time"].isoformat() == "2026-12-07T10:30:00-05:00"
