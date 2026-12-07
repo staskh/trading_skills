@@ -73,6 +73,7 @@ CLIENT_IDS = {
     "roll": 30,
     "stop_loss": 14,
     "trailing_stop": 15,
+    "portfolio_detail": 16,
     "trades": 40,
     "zero_dte": 50,
     "consolidate": 99,
