@@ -5,6 +5,7 @@ import asyncio
 import math
 from datetime import date, datetime, timedelta, timezone
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -279,6 +280,29 @@ class TestIsTradingNow:
             mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
             result = is_trading_now()
         assert result is False
+
+
+class TestIsTradingAt:
+    ET = ZoneInfo("America/New_York")
+
+    @pytest.mark.parametrize(
+        "at, expected",
+        [
+            (datetime(2025, 3, 19, 9, 30, tzinfo=ET), True),  # the open
+            (datetime(2025, 3, 19, 16, 0, tzinfo=ET), True),  # the close
+            (datetime(2025, 3, 19, 9, 29, tzinfo=ET), False),
+            (datetime(2025, 3, 19, 16, 1, tzinfo=ET), False),
+            (datetime(2025, 3, 22, 11, 0, tzinfo=ET), False),  # Saturday
+            (datetime(2025, 7, 4, 11, 0, tzinfo=ET), False),  # Independence Day
+            (datetime(2025, 11, 28, 12, 30, tzinfo=ET), True),  # early close at 13:00
+            (datetime(2025, 11, 28, 13, 30, tzinfo=ET), False),
+            (datetime(2025, 3, 19, 15, 0, tzinfo=timezone.utc), True),  # 11:00 ET
+            # 00:30 Thursday in Tokyo is 11:30 Wednesday in New York
+            (datetime(2025, 3, 20, 0, 30, tzinfo=ZoneInfo("Asia/Tokyo")), True),
+        ],
+    )
+    def test_regular_session_at_a_given_time(self, at, expected):
+        assert is_trading_now(at) is expected
 
 
 class TestLatestTradingDate:
