@@ -283,6 +283,7 @@ class TestClientIds:
             "roll",
             "stop_loss",
             "trailing_stop",
+            "portfolio_detail",
             "trades",
             "zero_dte",
             "consolidate",

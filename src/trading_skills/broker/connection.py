@@ -73,6 +73,7 @@ CLIENT_IDS = {
     "roll": 30,
     "stop_loss": 14,
     "trailing_stop": 15,
+    "portfolio_detail": 16,
     "trades": 40,
     "zero_dte": 50,
     "consolidate": 99,
@@ -152,8 +153,8 @@ def best_option_chain(chains: list):
     return max(pool, key=lambda c: len(c.expirations))
 
 
-async def fetch_spot_prices(ib: IB, symbols: list[str], timeout: float = 15.0) -> dict[str, float]:
-    """Fetch spot prices for stock symbols. Returns {symbol: price} dict.
+async def fetch_spot_tickers(ib: IB, symbols: list[str], timeout: float = 15.0) -> dict:
+    """Fetch stock quotes for `symbols`. Returns {symbol: Ticker} for those that qualified.
 
     Uses streaming market data (not snapshot) to avoid hanging outside trading hours
     when IB's snapshot mode never completes for illiquid or after-hours markets.
@@ -173,14 +174,16 @@ async def fetch_spot_prices(ib: IB, symbols: list[str], timeout: float = 15.0) -
     await asyncio.sleep(3)
     for qc in qualified:
         ib.cancelMktData(qc)
+    return {t.contract.symbol: t for t in tickers if t.contract}
 
+
+async def fetch_spot_prices(ib: IB, symbols: list[str], timeout: float = 15.0) -> dict[str, float]:
+    """Fetch spot prices for stock symbols. Returns {symbol: price} dict."""
     prices = {}
-    for ticker in tickers:
-        if not ticker.contract:
-            continue
+    for symbol, ticker in (await fetch_spot_tickers(ib, symbols, timeout)).items():
         price = ticker.marketPrice()
         if price and price > 0:
-            prices[ticker.contract.symbol] = price
+            prices[symbol] = price
     return prices
 
 
