@@ -13,9 +13,12 @@ _NYSE = mcal.get_calendar("NYSE")
 _NY = ZoneInfo("America/New_York")
 
 
-def is_trading_now() -> bool:
-    """Return True if NYSE is currently open for regular trading."""
-    now = datetime.now(_NY)
+def is_trading_now(at: datetime | None = None) -> bool:
+    """Return True if NYSE is open for regular trading at `at` (timezone-aware; default now).
+
+    Holidays and early closes come from the NYSE calendar; the open and close are inclusive.
+    """
+    now = at.astimezone(_NY) if at else datetime.now(_NY)
     schedule = _NYSE.schedule(start_date=str(now.date()), end_date=str(now.date()))
     if schedule.empty:
         return False
