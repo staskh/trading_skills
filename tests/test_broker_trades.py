@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from trading_skills.broker.trades import (
     _aggregate_executions,
+    _download_flex_trades,
     _fetch_from_files,
     _filter_by_date,
     _normalize_fill,
@@ -587,3 +588,74 @@ class TestGroupSpreads:
 
         assert result["connected"] is False
         assert "spread_grouping" not in result
+
+
+class TestDownloadFlexTrades:
+    """Flex Web Service: SendRequest on the FlexWebService endpoint, then the returned Url."""
+
+    SEND_OK = (
+        "<FlexStatementResponse><Status>Success</Status>"
+        "<ReferenceCode>123</ReferenceCode>"
+        "<Url>https://gdcdyn.interactivebrokers.com/AccountManagement/FlexWebService/GetStatement</Url>"
+        "</FlexStatementResponse>"
+    )
+    REPORT = (
+        '<FlexQueryResponse><FlexStatements><FlexStatement accountId="U1"><Trades>'
+        '<Trade accountId="U1" symbol="AAPL" tradeID="9" quantity="1"/>'
+        "</Trades></FlexStatement></FlexStatements></FlexQueryResponse>"
+    )
+
+    @staticmethod
+    def _resp(text):
+        r = MagicMock()
+        r.text = text
+        r.content = text.encode()
+        r.raise_for_status = MagicMock()
+        return r
+
+    def _run(self, responses):
+        with (
+            patch("trading_skills.broker.trades.requests.get", side_effect=responses) as get,
+            patch("trading_skills.broker.trades.time.sleep"),
+        ):
+            trades = _download_flex_trades("TOKEN", "42")
+        return trades, [c.args[0] for c in get.call_args_list]
+
+    def test_uses_flex_web_service_and_returned_url(self):
+        trades, urls = self._run([self._resp(self.SEND_OK), self._resp(self.REPORT)])
+
+        assert urls[0] == (
+            "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/"
+            "SendRequest?t=TOKEN&q=42&v=3"
+        )
+        assert urls[1] == (
+            "https://gdcdyn.interactivebrokers.com/AccountManagement/FlexWebService/"
+            "GetStatement?q=123&t=TOKEN&v=3"
+        )
+        assert "Universal/servlet" not in " ".join(urls)
+        assert [t.tradeID for t in trades] == ["9"]
+
+    def test_falls_back_to_default_statement_url(self):
+        send = (
+            "<FlexStatementResponse><Status>Success</Status>"
+            "<ReferenceCode>123</ReferenceCode></FlexStatementResponse>"
+        )
+        _, urls = self._run([self._resp(send), self._resp(self.REPORT)])
+
+        assert urls[1] == (
+            "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/"
+            "GetStatement?q=123&t=TOKEN&v=3"
+        )
+
+    def test_polls_while_statement_is_generating(self):
+        warn = (
+            "<FlexStatementResponse><Status>Warn</Status><ErrorCode>1019</ErrorCode>"
+            "<ErrorMessage>Statement generation in progress.</ErrorMessage>"
+            "</FlexStatementResponse>"
+        )
+        trades, urls = self._run(
+            [self._resp(self.SEND_OK), self._resp(warn), self._resp(self.REPORT)]
+        )
+
+        assert len(urls) == 3
+        assert [t.tradeID for t in trades] == ["9"]

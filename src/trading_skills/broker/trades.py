@@ -432,7 +432,9 @@ async def _fetch_via_flex(
         }
 
 
-_FLEX_BASE = "https://gdcdyn.interactivebrokers.com/Universal/servlet/FlexStatementService"
+# IBKR's Flex Web Service. The legacy gdcdyn .../Universal/servlet/FlexStatementService
+# endpoints now answer 404.
+_FLEX_BASE = "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService"
 
 
 def _download_flex_trades(token: str, query_id: str, max_retries: int = 5) -> list:
@@ -442,7 +444,7 @@ def _download_flex_trades(token: str, query_id: str, max_retries: int = 5) -> li
     Returns list of SimpleNamespace objects matching FlexReport trade attributes.
     """
     # Step 1: Request report generation
-    send_url = f"{_FLEX_BASE}.SendRequest?t={token}&q={query_id}&v=3"
+    send_url = f"{_FLEX_BASE}/SendRequest?t={token}&q={query_id}&v=3"
     resp = requests.get(send_url, timeout=30)
     resp.raise_for_status()
 
@@ -453,9 +455,11 @@ def _download_flex_trades(token: str, query_id: str, max_retries: int = 5) -> li
         raise RuntimeError(f"FlexReport request failed: {error_msg}")
 
     ref_code = root.findtext("ReferenceCode")
+    # SendRequest names the host that serves the statement; fall back to the default one.
+    statement_url = (root.findtext("Url") or "").strip() or f"{_FLEX_BASE}/GetStatement"
 
     # Step 2: Poll for the report
-    get_url = f"{_FLEX_BASE}.GetStatement?q={ref_code}&t={token}&v=3"
+    get_url = f"{statement_url}?q={ref_code}&t={token}&v=3"
     for attempt in range(max_retries):
         time.sleep(3 + attempt * 2)
         resp = requests.get(get_url, timeout=60)
