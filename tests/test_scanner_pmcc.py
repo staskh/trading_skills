@@ -25,6 +25,11 @@ from trading_skills.scanner_pmcc import (
 )
 
 
+def _today() -> date:
+    """Today in New York, the scanner's clock: CI runs on UTC, a day ahead in the evening."""
+    return datetime.now(spm._NY).date()
+
+
 class TestAnalyzePMCC:
     """Tests for PMCC analysis with real data."""
 
@@ -357,7 +362,7 @@ class TestComputeEarningsScore:
     """Tests for earnings proximity scoring pure function."""
 
     def _future_date(self, days):
-        return (date.today() + timedelta(days=days)).strftime("%Y-%m-%d")
+        return (_today() + timedelta(days=days)).strftime("%Y-%m-%d")
 
     def test_far_earnings_gives_bonus(self):
         delta, _ = compute_earnings_score(self._future_date(60), short_days=14)
@@ -440,7 +445,7 @@ class TestFormatScanResults:
 
 def _one_year_out() -> str:
     """Expiry one year from today, keeping time-to-expiry fixed as the calendar advances."""
-    return (date.today() + timedelta(days=365)).isoformat()
+    return (_today() + timedelta(days=365)).isoformat()
 
 
 def _make_chain(strikes, bids, asks, last_prices, ivs, last_trade="2026-05-16"):
@@ -508,7 +513,7 @@ class TestFindStrikeByDeltaOffHours:
         from trading_skills.black_scholes import black_scholes_delta, implied_volatility
 
         spot, strike, last_price, expiry_days = 100.0, 105.0, 1.50, 10
-        last_trade = (date.today() - timedelta(days=1)).strftime("%Y-%m-%d")
+        last_trade = (_today() - timedelta(days=1)).strftime("%Y-%m-%d")
         chain = _make_chain(
             strikes=[strike],
             bids=[0.0],
@@ -542,10 +547,10 @@ class TestNaNOptionData:
     """analyze_pmcc must handle NaN volume/OI without crashing."""
 
     def _make_mock_ticker(self):
-        from datetime import date, timedelta
+        from datetime import timedelta
         from unittest.mock import MagicMock
 
-        today = date.today()
+        today = _today()
         leaps_exp = (today + timedelta(days=300)).strftime("%Y-%m-%d")
         short_exp = (today + timedelta(days=10)).strftime("%Y-%m-%d")
 
@@ -624,7 +629,7 @@ class TestLeapsExpiryWithoutStrikes:
         """Ticker whose LEAPS expiries (days out -> calls) precede a 10-day short expiry."""
         from unittest.mock import MagicMock
 
-        today = date.today()
+        today = _today()
         expiries = {
             (today + timedelta(days=days)).strftime("%Y-%m-%d"): calls
             for days, calls in chains_by_days.items()
@@ -826,7 +831,7 @@ class TestFindStrikeByDeltaIV:
 
     def test_off_hours_calculated_iv_from_last_price(self):
         """When bid=ask=0, calculated_iv derived from lastPrice."""
-        last_trade = (date.today() - timedelta(days=1)).strftime("%Y-%m-%d")
+        last_trade = (_today() - timedelta(days=1)).strftime("%Y-%m-%d")
         chain = _make_chain(
             strikes=[100.0],
             bids=[0.0],
@@ -1027,7 +1032,7 @@ def _mock_ticker(day_offsets, price=150.0, info=None):
     """
     from unittest.mock import MagicMock
 
-    today = date.today()
+    today = _today()
     expirations = [(today + timedelta(days=d)).strftime("%Y-%m-%d") for d in day_offsets]
     leaps_expiry = expirations[day_offsets.index(max(day_offsets))]
 
@@ -1112,12 +1117,12 @@ class TestHasWeeklyOptions:
     """C1: weekly-options detection helper."""
 
     def test_detects_weeklies_from_close_expirations(self):
-        today = date.today()
+        today = _today()
         exps = [(today + timedelta(days=d)).strftime("%Y-%m-%d") for d in (7, 14, 21, 300)]
         assert has_weekly_options(exps, today) is True
 
     def test_no_weeklies_when_only_monthly(self):
-        today = date.today()
+        today = _today()
         exps = [(today + timedelta(days=d)).strftime("%Y-%m-%d") for d in (18, 46, 300)]
         assert has_weekly_options(exps, today) is False
 
