@@ -568,6 +568,11 @@ def _normalize_flex_trade(trade) -> dict:
         "exchange": getattr(trade, "exchange", None),
         "commission": float(getattr(trade, "ibCommission", 0)),
         "realizedPnL": float(getattr(trade, "fifoPnlRealized", 0)),
+        # Who sent the order. None when the Flex query leaves the field out.
+        "orderRef": getattr(trade, "orderReference", None) or None,
+        "isApiOrder": {"Y": True, "N": False}.get(getattr(trade, "isAPIOrder", None)),
+        "orderType": getattr(trade, "orderType", None) or None,
+        "orderId": str(getattr(trade, "ibOrderID", None) or "") or None,
     }
 
     if sec_type in ("OPT", "FOP"):

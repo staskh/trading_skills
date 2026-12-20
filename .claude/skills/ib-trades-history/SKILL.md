@@ -117,6 +117,9 @@ Returns JSON with:
 - `data_limitation` - Warning about API date limits (only when using live API)
 - `execution_count` - Total number of executions returned
 - `executions` - List of individual trade executions
+  - FlexReport executions also carry `orderRef` (the order's tag), `isApiOrder` (true = sent
+    by a program, false = from TWS), `orderType` and `orderId`; each is null when the Flex
+    query does not include the field
 - `summary` - Aggregated stats per symbol (bought, sold, commission, realized P&L)
 
 With `--group-spreads`, also:

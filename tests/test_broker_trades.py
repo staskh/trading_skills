@@ -2,6 +2,7 @@
 # ABOUTME: Validates API and FlexReport paths, date filtering, and aggregation.
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from trading_skills.broker.trades import (
@@ -10,6 +11,7 @@ from trading_skills.broker.trades import (
     _fetch_from_files,
     _filter_by_date,
     _normalize_fill,
+    _normalize_flex_trade,
     get_trades,
 )
 
@@ -659,3 +661,32 @@ class TestDownloadFlexTrades:
 
         assert len(urls) == 3
         assert [t.tradeID for t in trades] == ["9"]
+
+
+class TestFlexOrderFields:
+    """Who sent the order: its tag, API flag, type and ID."""
+
+    TRADE = dict(assetCategory="STK", symbol="AAPL", buySell="BUY", quantity="1")
+
+    def test_order_fields_are_kept(self):
+        out = _normalize_flex_trade(
+            SimpleNamespace(
+                **self.TRADE,
+                orderReference="MY_TAG",
+                isAPIOrder="Y",
+                orderType="LMT",
+                ibOrderID="123",
+            )
+        )
+        assert (out["orderRef"], out["isApiOrder"]) == ("MY_TAG", True)
+        assert (out["orderType"], out["orderId"]) == ("LMT", "123")
+
+    def test_empty_tag_and_tws_order(self):
+        out = _normalize_flex_trade(
+            SimpleNamespace(**self.TRADE, orderReference="", isAPIOrder="N")
+        )
+        assert out["orderRef"] is None and out["isApiOrder"] is False
+
+    def test_fields_missing_from_the_query_are_none(self):
+        out = _normalize_flex_trade(SimpleNamespace(**self.TRADE))
+        assert [out[k] for k in ("orderRef", "isApiOrder", "orderType", "orderId")] == [None] * 4
