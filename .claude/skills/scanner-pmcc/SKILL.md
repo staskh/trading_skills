@@ -75,6 +75,7 @@ Returns JSON with:
   - `industry` - GICS industry (falls back to sector), or null
   - `description` - one-sentence company description, or null
   - `has_weeklies` - whether the symbol lists weekly options (bool)
+  - `trade_date` - first NYSE session the trade can be placed in: today, or the next session on weekends and holidays (YYYY-MM-DD). Days to expiry, yields and deltas count from it
   - `short_window` - short-expiry window actually used: `"7-21"` or `"5-30 (fallback)"`
   - `dividend_yield` - continuous dividend yield (fraction) used in the BS/IV math
   - `leaps` - expiry, strike, delta, **iv** (calculated from bid/ask), **last_price**, bid/ask, spread%, volume, OI

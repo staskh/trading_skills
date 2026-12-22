@@ -3,8 +3,10 @@
 
 
 from datetime import date, datetime, timedelta
+from unittest.mock import MagicMock
 
 import pandas as pd
+import pytest
 
 import trading_skills.scanner_pmcc as spm
 from trading_skills.black_scholes import black_scholes_price
@@ -23,11 +25,17 @@ from trading_skills.scanner_pmcc import (
     format_scan_results,
     has_weekly_options,
 )
+from trading_skills.utils import trading_date_on_or_after
 
 
 def _today() -> date:
     """Today in New York, the scanner's clock: CI runs on UTC, a day ahead in the evening."""
     return datetime.now(spm._NY).date()
+
+
+def _trade_date() -> date:
+    """The date the scanner counts expiries from: today, or the next session when closed."""
+    return trading_date_on_or_after(_today())
 
 
 class TestAnalyzePMCC:
@@ -629,7 +637,7 @@ class TestLeapsExpiryWithoutStrikes:
         """Ticker whose LEAPS expiries (days out -> calls) precede a 10-day short expiry."""
         from unittest.mock import MagicMock
 
-        today = _today()
+        today = _trade_date()
         expiries = {
             (today + timedelta(days=days)).strftime("%Y-%m-%d"): calls
             for days, calls in chains_by_days.items()
@@ -1032,7 +1040,7 @@ def _mock_ticker(day_offsets, price=150.0, info=None):
     """
     from unittest.mock import MagicMock
 
-    today = _today()
+    today = _trade_date()
     expirations = [(today + timedelta(days=d)).strftime("%Y-%m-%d") for d in day_offsets]
     leaps_expiry = expirations[day_offsets.index(max(day_offsets))]
 
@@ -1111,6 +1119,90 @@ class TestShortWindowReported:
         result = analyze_pmcc("TEST", ticker=_mock_ticker([25, 300]))
         assert "pmcc_score" in result, result.get("error")
         assert result["short_window"] == "5-30 (fallback)"
+
+
+class TestTradeDate:
+    """Days are counted from the first session a trade can be placed in, not the calendar date."""
+
+    SUNDAY = date(2026, 11, 29)
+    MONDAY = date(2026, 11, 30)
+
+    @staticmethod
+    def _freeze(monkeypatch, day):
+        class FakeDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(day.year, day.month, day.day, 12, 0, tzinfo=tz)
+
+        monkeypatch.setattr(spm, "datetime", FakeDatetime)
+
+    def _analyze(self, monkeypatch, day, expirations, earnings=None, **kwargs):
+        self._freeze(monkeypatch, day)
+        monkeypatch.setattr(spm, "get_next_earnings_date", lambda s: earnings)
+        ticker = _mock_ticker([14, 300])
+        leaps_calls = ticker.option_chain(ticker.options[1]).calls
+        short_calls = ticker.option_chain(ticker.options[0]).calls
+        ticker.options = expirations
+        ticker.option_chain = lambda exp: MagicMock(
+            calls=leaps_calls if exp == expirations[-1] else short_calls
+        )
+        result = analyze_pmcc("TEST", ticker=ticker, **kwargs)
+        assert "pmcc_score" in result, result.get("error")
+        return result
+
+    @pytest.mark.parametrize(
+        "day, trade_date",
+        [
+            (date(2026, 11, 28), "2026-11-30"),  # Saturday
+            (date(2026, 11, 29), "2026-11-30"),  # Sunday
+            (date(2026, 11, 26), "2026-11-27"),  # Thanksgiving
+            (date(2026, 11, 30), "2026-11-30"),  # Monday
+        ],
+    )
+    def test_reports_trade_date(self, monkeypatch, day, trade_date):
+        result = self._analyze(monkeypatch, day, ["2026-12-11", "2027-12-17"])
+        assert result["trade_date"] == trade_date
+
+    def test_sunday_scan_matches_monday_scan(self, monkeypatch):
+        args = (["2026-12-04", "2027-12-17"], "2026-12-20")
+        window = {"short_days_range": (4, 16)}
+        sunday = self._analyze(monkeypatch, self.SUNDAY, *args, **window)
+        monday = self._analyze(monkeypatch, self.MONDAY, *args, **window)
+        assert sunday["short"]["days"] == 4
+        assert sunday == monday
+
+    def test_short_window_excludes_expiry_too_close_to_trade_date(self, monkeypatch):
+        # Dec 3 is 4 days from Sunday but only 3 from Monday's session
+        expirations = ["2026-12-03", "2026-12-04", "2027-12-17"]
+        result = self._analyze(monkeypatch, self.SUNDAY, expirations, short_days_range=(4, 16))
+        assert result["short"]["expiry"] == "2026-12-04"
+
+    def test_fallback_window_counts_from_trade_date(self, monkeypatch):
+        # Dec 30 is 31 days from Sunday, 30 from Monday
+        result = self._analyze(monkeypatch, self.SUNDAY, ["2026-12-30", "2027-12-17"])
+        assert result["short_window"] == "5-30 (fallback)"
+        assert result["short"]["days"] == 30
+
+    def test_min_leaps_days_counts_from_trade_date(self, monkeypatch):
+        # 270 days from Sunday, 269 from Monday: one day short of the minimum
+        near = (self.SUNDAY + timedelta(days=270)).isoformat()
+        result = self._analyze(monkeypatch, self.SUNDAY, ["2026-12-11", near, "2027-12-17"])
+        assert result["leaps"]["expiry"] == "2027-12-17"
+
+    def test_earnings_on_short_expiry_still_penalized(self, monkeypatch):
+        # Earnings and expiry must be counted from the same date
+        result = self._analyze(
+            monkeypatch, self.SUNDAY, ["2026-12-11", "2027-12-17"], earnings="2026-12-11"
+        )
+        assert result["score_breakdown"]["earnings_delta"] == -2.0
+
+    def test_last_price_iv_uses_days_from_last_trade_to_expiry(self, monkeypatch):
+        # Off-hours the IV comes from Friday's last price, 14 days before the Dec 11 expiry
+        self._freeze(monkeypatch, self.SUNDAY)
+        price = black_scholes_price(100.0, 105.0, 14 / 365, 0.05, 0.30, "call")
+        chain = _make_chain([105.0], [0.0], [0.0], [price], [0.0], last_trade="2026-11-27")
+        _, option = find_strike_by_delta(chain, 100.0, 0.20, 11, 0.50, as_of=self.MONDAY)
+        assert option["calculated_iv"] == pytest.approx(0.30, abs=0.001)
 
 
 class TestHasWeeklyOptions:
