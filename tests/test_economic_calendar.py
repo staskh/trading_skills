@@ -43,6 +43,19 @@ _FEED = {
     ],
 }
 
+# Weekly reports Nasdaq served for Wed 2026-12-23 (feed date 2026-12-24).
+_CHRISTMAS_WEDNESDAY = [
+    _row("07:00", "MBA Mortgage Applications"),
+    _row("08:30", "Continuing Jobless Claims"),
+    _row("08:30", "Initial Jobless Claims"),
+    _row("08:30", "GDP"),
+    _row("10:30", "Crude Oil Inventories"),
+    _row("10:30", "Cushing Crude Oil Inventories"),
+    _row("12:00", "Natural Gas Storage"),
+    _row("13:00", "U.S. Baker Hughes Oil Rig Count"),
+    _row("13:00", "U.S. Baker Hughes Total Rig Count"),
+]
+
 
 def _fake_rows(feed_date, timeout):
     return _FEED.get(feed_date)
@@ -203,6 +216,27 @@ class TestVerifyEventsDate:
             ]
         )
         assert verify_events_date(events, "2026-11-25") == "verified"
+
+    def test_christmas_week_early_releases_do_not_outvote_the_day(self):
+        # Observed 2026-12-23 (Wed): Thursday's and Friday's reports came out early for
+        # Christmas and outnumbered Wednesday's own, 5 to 3.
+        events = parse_events(_CHRISTMAS_WEDNESDAY)
+        assert verify_events_date(events, "2026-12-23") == "verified"
+
+    def test_same_rows_are_rejected_in_a_week_without_a_holiday(self):
+        events = parse_events(_CHRISTMAS_WEDNESDAY)
+        assert verify_events_date(events, "2026-12-16") == "rejected"
+
+    def test_previous_days_rows_are_rejected_in_a_holiday_week(self):
+        events = parse_events(
+            [_row("08:55", "Redbook", "11.6%"), _row("16:30", "API Weekly Crude Oil Stock", "2.4M")]
+        )
+        assert verify_events_date(events, "2026-12-23") == "rejected"
+
+    def test_holiday_earlier_in_the_week_does_not_excuse_early_releases(self):
+        # Labor Day is Monday 2026-09-07: nothing moves forward to Wednesday.
+        events = parse_events([_row("08:30", "Initial Jobless Claims", "200K")])
+        assert verify_events_date(events, "2026-09-09") == "rejected"
 
 
 class TestFetchCalendarOffset:
