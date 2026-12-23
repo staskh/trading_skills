@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from trading_skills.utils import trading_sessions
+
 NY = ZoneInfo("America/New_York")
 
 # Nasdaq's economic-events feed. Its "gmt" column is neither GMT nor ET: it reads
@@ -263,16 +265,24 @@ def _fetch_rows(feed_date: str, timeout: float) -> list[dict] | None:
         return None
 
 
+def _holiday_later_this_week(day: date) -> bool:
+    """Whether NYSE is closed on a weekday after `day`, up to that week's Friday."""
+    later = [day + timedelta(days=k) for k in range(1, 5 - day.weekday())]
+    return bool(later) and len(trading_sessions(later[0], later[-1])) < len(later)
+
+
 def verify_events_date(events: list[dict], date_str: str, now: datetime | None = None) -> str:
     """Check that parsed events really belong to date_str (YYYY-MM-DD).
 
     Returns "verified", "rejected", or "unverifiable". Two independent checks:
     - weekday anchors: weekly releases (claims Thu, EIA/MBA Wed, Redbook Tue, Baker Hughes Fri)
-      must mostly land on date_str's weekday (majority vote tolerates holiday shifts);
+      must mostly land on date_str's weekday. Before a holiday later in the week, Thursday's
+      and Friday's reports come out early, so those ahead of their weekday don't count;
     - when date_str is today: no event scheduled later than `now` may already
       carry an actual value — a printed future release means it's another day's data.
     """
     target = datetime.strptime(date_str, "%Y-%m-%d").date()
+    released_early = _holiday_later_this_week(target)
     match = mismatch = 0
     for e in events:
         name = (e.get("event") or "").lower()
@@ -280,7 +290,7 @@ def verify_events_date(events: list[dict], date_str: str, now: datetime | None =
             if fragment in name:
                 if weekday == target.weekday():
                     match += 1
-                else:
+                elif not (released_early and weekday >= 3 and weekday > target.weekday()):
                     mismatch += 1
                 break
     if now is not None and now.date() == target:
