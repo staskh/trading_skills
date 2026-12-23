@@ -9,8 +9,10 @@ import pytest
 
 from trading_skills.calendar_nasdaq import (
     _inject_fomc_if_missing,
+    _parse_fxmacrodata_events,
     align_times,
     classify_impact,
+    fetch_fxmacrodata_calendar,
     fetch_us_economic_calendar,
     fetch_us_economic_events,
     is_fomc_day,
@@ -308,6 +310,119 @@ class TestFetchCalendarOffset:
     def test_wrapper_returns_events_list(self, _):
         events = fetch_us_economic_events("2026-10-29")
         assert any(e["event"] == "Initial Jobless Claims" for e in events)
+
+
+class TestFxMacroDataFallback:
+    _RESPONSE = {
+        "currency": "USD",
+        "timezone": "America/New_York",
+        "data": [
+            {
+                "announcement_datetime": 1798032600,  # 2026-12-23 08:30 ET (UTC 13:30)
+                "name": "Core PCE",
+                "event_importance": "high",
+                "time_announced": True,
+                "announcement_date": "2026-12-23",
+            },
+            {
+                "announcement_datetime": 1798032600,
+                "name": "GDP",
+                "event_importance": "high",
+                "time_announced": True,
+                "announcement_date": "2026-12-23",
+            },
+            {
+                "announcement_datetime": 1798002000,  # 00:00 ET (time not announced)
+                "name": "5-Year TIPS Auction",
+                "event_importance": "medium",
+                "time_announced": False,
+                "announcement_date": "2026-12-23",
+            },
+        ],
+    }
+
+    def test_parse_maps_impact_and_suppresses_unannounced_times(self):
+        events = _parse_fxmacrodata_events(self._RESPONSE)
+        core_pce = next(e for e in events if e["event"] == "Core PCE")
+        assert core_pce["impact"] == "high"
+        assert core_pce["time_et"] == "08:30 ET"
+        auction = next(e for e in events if "TIPS" in e["event"])
+        assert auction["time_et"] is None  # time_announced=False → no time
+
+    def test_parse_high_sorts_before_medium(self):
+        events = _parse_fxmacrodata_events(self._RESPONSE)
+        assert events[0]["impact"] == "high"
+        assert events[-1]["time_et"] is None  # auction with no time sorts last
+
+    def test_parse_no_actual_consensus_previous(self):
+        events = _parse_fxmacrodata_events(self._RESPONSE)
+        for e in events:
+            assert e["actual"] is None
+            assert e["consensus"] is None
+            assert e["previous"] is None
+
+    @patch("trading_skills.calendar_nasdaq.requests.get")
+    def test_fetch_fxmacrodata_returns_calendar(self, mock_get):
+        mock_get.return_value.status_code = 200
+        mock_get.return_value.json.return_value = self._RESPONSE
+        cal = fetch_fxmacrodata_calendar("2026-12-23")
+        assert cal is not None
+        assert cal["verified"] is True
+        assert cal["times_verified"] is True
+        assert any(e["event"] == "Core PCE" for e in cal["events"])
+
+    @patch("trading_skills.calendar_nasdaq.requests.get")
+    def test_fetch_fxmacrodata_returns_none_on_non_200(self, mock_get):
+        mock_get.return_value.status_code = 429
+        assert fetch_fxmacrodata_calendar("2026-12-23") is None
+
+    @patch("trading_skills.calendar_nasdaq.fetch_fxmacrodata_calendar")
+    @patch("trading_skills.calendar_nasdaq._fetch_rows", return_value=None)
+    def test_nasdaq_all_null_falls_back_to_fxmacrodata(self, _rows, mock_fx):
+        mock_fx.return_value = {
+            "events": [
+                {
+                    "event": "Core PCE",
+                    "time_et": "08:30 ET",
+                    "impact": "high",
+                    "actual": None,
+                    "consensus": None,
+                    "previous": None,
+                }
+            ],
+            "verified": True,
+            "times_verified": True,
+            "feed_date": "2026-12-23",
+        }
+        cal = fetch_us_economic_calendar("2026-12-23")
+        assert cal is not None
+        assert mock_fx.called
+        assert any(e["event"] == "Core PCE" for e in cal["events"])
+
+    @patch("trading_skills.calendar_nasdaq.fetch_fxmacrodata_calendar")
+    @patch("trading_skills.calendar_nasdaq._fetch_rows")
+    def test_nasdaq_partial_null_does_not_fall_back(self, mock_rows, mock_fx):
+        # One offset returns data (even rejected) → Nasdaq is reachable, no fallback.
+        mock_rows.side_effect = lambda d, t: {
+            "2026-10-30": _FEED["2026-10-29"],  # rejected (wrong day)
+            "2026-10-29": None,
+        }.get(d)
+        fetch_us_economic_calendar("2026-10-29")
+        assert not mock_fx.called
+
+    @patch("trading_skills.calendar_nasdaq.fetch_fxmacrodata_calendar", return_value=None)
+    @patch("trading_skills.calendar_nasdaq._fetch_rows", return_value=None)
+    def test_both_sources_fail_returns_none(self, _rows, _fx):
+        assert fetch_us_economic_calendar("2026-12-23") is None
+
+    @patch("trading_skills.calendar_nasdaq.fetch_fxmacrodata_calendar")
+    @patch("trading_skills.calendar_nasdaq._fetch_rows", return_value=None)
+    def test_fomc_day_takes_priority_over_fxmacrodata(self, _rows, mock_fx):
+        # On an FOMC day with Nasdaq down, the hardcoded FOMC event is returned
+        # immediately without trying FXMacroData.
+        cal = fetch_us_economic_calendar("2026-10-28")
+        assert cal["events"][0]["event"] == "FOMC Rate Decision"
+        assert not mock_fx.called
 
 
 @pytest.mark.manual
