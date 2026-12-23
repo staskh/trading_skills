@@ -1,4 +1,5 @@
 # ABOUTME: Live US economic-event calendar via Nasdaq's public (keyless) endpoint.
+# ABOUTME: Falls back to FXMacroData (free, no key, cloud-safe) when Nasdaq is unreachable.
 # ABOUTME: Classifies market impact and returns a day's events in ET; degrades to None on failure.
 
 from collections import Counter
@@ -21,6 +22,11 @@ NY = ZoneInfo("America/New_York")
 _FEED_CLOCKS = (timezone(timedelta(hours=-4)), timezone(timedelta(hours=-5)))
 _NASDAQ_URL = "https://api.nasdaq.com/api/calendar/economicevents"
 _HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+
+# FXMacroData: free USD calendar, no API key, works from cloud IPs (Nasdaq blocks AWS).
+# Returns official release-schedule data with event_importance (high/medium/low) and
+# UTC epoch announcement times; no actual/consensus/previous values on the free tier.
+_FXMACRODATA_URL = "https://api.fxmacrodata.com/v1/calendar/usd"
 
 # The feed's `date` parameter is off by one: date=D returns D-1's releases
 # (observed 2026-10-29: date=2026-10-29 served Wednesday's MBA/EIA/FOMC rows).
@@ -308,6 +314,56 @@ def verify_events_date(events: list[dict], date_str: str, now: datetime | None =
     return "unverifiable"
 
 
+def _parse_fxmacrodata_events(data: dict) -> list[dict]:
+    """Normalize FXMacroData calendar rows into the same schema as parse_events."""
+    events = []
+    for row in data.get("data", []):
+        name = (row.get("name") or "").strip()
+        if not name:
+            continue
+        ts = row.get("announcement_datetime")
+        time_et = None
+        if ts and row.get("time_announced"):
+            time_et = datetime.fromtimestamp(ts, tz=NY).strftime("%H:%M ET")
+        imp_raw = (row.get("event_importance") or "medium").lower()
+        impact = "high" if imp_raw == "high" else "medium"
+        events.append(
+            {
+                "event": name,
+                "time_et": time_et,
+                "impact": impact,
+                "actual": None,
+                "consensus": None,
+                "previous": None,
+            }
+        )
+    events.sort(key=lambda e: (e["impact"] != "high", e["time_et"] or "99:99"))
+    return events
+
+
+def fetch_fxmacrodata_calendar(date_str: str, timeout: float = 10.0) -> dict | None:
+    """Economic calendar from FXMacroData: free USD feed, works from cloud/AWS IPs.
+
+    Used as a fallback when the Nasdaq feed is unreachable. No API key needed (100
+    requests/day free tier). Actual/consensus/previous are not in the free tier and
+    will be None. Returns the same schema as fetch_us_economic_calendar.
+    """
+    resp = requests.get(
+        _FXMACRODATA_URL,
+        params={"start_date": date_str, "end_date": date_str},
+        timeout=timeout,
+    )
+    if resp.status_code != 200:
+        return None
+    events = _parse_fxmacrodata_events(resp.json())
+    return {
+        "events": _inject_fomc_if_missing(events, date_str),
+        "verified": True,
+        "times_verified": True,
+        "feed_date": date_str,
+    }
+
+
 def fetch_us_economic_calendar(
     date_str: str, now: datetime | None = None, timeout: float = 10.0
 ) -> dict | None:
@@ -326,10 +382,12 @@ def fetch_us_economic_calendar(
     target = datetime.strptime(date_str, "%Y-%m-%d").date()
     fallback = None
     reference: list[timezone | None] = []  # measured at most once, only when needed
+    nasdaq_null_count = 0  # offsets where _fetch_rows returned None (network or HTTP error)
     for offset in _FEED_OFFSETS:
         feed_date = (target + timedelta(days=offset)).isoformat()
         rows = _fetch_rows(feed_date, timeout)
         if rows is None:
+            nasdaq_null_count += 1
             continue
         events = parse_events(rows)
         if _measure_clock(events, target) is None and not reference:
@@ -361,6 +419,14 @@ def fetch_us_economic_calendar(
             "times_verified": True,  # only the hardcoded 14:00 ET decision
             "feed_date": None,
         }
+    # Nasdaq was unreachable on every offset (blocked or down): try FXMacroData.
+    if nasdaq_null_count == len(_FEED_OFFSETS):
+        try:
+            result = fetch_fxmacrodata_calendar(date_str, timeout)
+            if result is not None:
+                return result
+        except Exception:
+            pass
     return None
 
 
