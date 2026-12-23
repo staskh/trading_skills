@@ -695,3 +695,21 @@ def _aggregate_executions(executions: list[dict]) -> list[dict]:
                 entry["last_trade"] = dt
 
     return sorted(by_symbol.values(), key=lambda x: x["symbol"])
+
+
+async def fetch_executions_on_connection(ib, accounts: list[str]) -> list[dict]:
+    """Fetch recent executions on an already-open IB connection.
+
+    Uses reqExecutionsAsync (last ~7 days).  Returns the same normalized dict
+    format as get_trades(), suitable for trading_skills_private.pm.history.to_rows().
+    Does not open a new connection — pass the existing ib object.
+    realizedPnL and commission may be None if the commission report hasn't arrived yet.
+    """
+    from ib_async import ExecutionFilter
+
+    result = []
+    for acct in accounts:
+        exec_filter = ExecutionFilter(acctCode=acct)
+        fills = await ib.reqExecutionsAsync(exec_filter)
+        result.extend(_normalize_fill(f) for f in fills)
+    return result
