@@ -507,6 +507,23 @@ class TestOptionQuoteStale:
         assert q["mid"] == pytest.approx(2.5)
         assert q["stale"] is True
 
+    @pytest.mark.parametrize("no_bid", [-1, 0])
+    def test_no_bid_counts_as_zero_in_the_mid(self, no_bid):
+        """IBKR reports "no bid" as -1: the mid is half the ask, not the ask."""
+        from trading_skills.broker.roll import _build_quote
+
+        q = _build_quote(self._make_ib_ticker(110, bid=no_bid, ask=0.5, last=float("nan")))
+        assert q["bid"] == 0
+        assert q["mid"] == pytest.approx(0.25)
+        assert q["stale"] is False
+
+    def test_bid_not_received_yet_keeps_the_ask_as_mid(self):
+        """NaN is a bid that never arrived, not a missing one: don't halve the price."""
+        from trading_skills.broker.roll import _build_quote
+
+        q = _build_quote(self._make_ib_ticker(110, bid=float("nan"), ask=0.5, last=0))
+        assert q["mid"] == pytest.approx(0.5)
+
     def test_all_zero_returns_stale_false_mid_zero(self):
         from trading_skills.broker.roll import _build_quote
 
