@@ -309,6 +309,8 @@ def _build_quote(t) -> dict:
     """Build a quote dict from an IB ticker.
 
     Falls back to last trade price as mid when bid/ask are zero (market closed).
+    With an ask and no bid (IB sends -1), the bid counts as 0, so the mid is half the ask.
+    A bid that never arrived (NaN) isn't a missing one: the ask stands in for the mid.
     """
     bid = t.bid if t.bid and t.bid > 0 else 0
     ask = t.ask if t.ask and t.ask > 0 else 0
@@ -316,7 +318,7 @@ def _build_quote(t) -> dict:
     close = t.close if t.close and not math.isnan(t.close) and t.close > 0 else 0
 
     if bid > 0 or ask > 0:
-        mid = (bid + ask) / 2 if bid and ask else (bid or ask)
+        mid = (bid + ask) / 2 if ask and _received(t.bid) else (bid or ask)
         stale = False
     elif last > 0:
         mid = last
