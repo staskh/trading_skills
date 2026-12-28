@@ -313,6 +313,18 @@ def format_scan_markdown(output: dict) -> str:
     return "\n".join(lines)
 
 
+def option_price(bid: float, ask: float, last: float) -> float:
+    """An option's price from a live quote with an ask or a bid.
+
+    Bid and ask: their mid. Ask without a bid: the lower of the last trade and half the ask,
+    or half the ask without a last trade, because a one-sided wide quote's mid is far above
+    where the option trades.
+    """
+    if bid <= 0 and ask > 0 and last > 0:
+        return min(last, ask / 2)
+    return (bid + ask) / 2
+
+
 def find_strike_by_delta(
     chain,
     current_price,
@@ -358,7 +370,7 @@ def find_strike_by_delta(
 
         # Use bid/ask mid when available, else fall back to lastPrice
         if bid > 0 or ask > 0:
-            effective_mid = (bid + ask) / 2
+            effective_mid = option_price(bid, ask, last)
             # Always compute IV from market price, not Yahoo's impliedVolatility
             option_iv = iv  # default fallback
             if effective_mid > 0:
@@ -440,7 +452,7 @@ def compute_atm_iv(
         strike = row["strike"]
 
         if bid > 0 or ask > 0:
-            mid = (bid + ask) / 2
+            mid = option_price(bid, ask, last_price)
             days_to_expiry = (expiry_dt - today).days
             if days_to_expiry <= 0:
                 continue
