@@ -1213,3 +1213,40 @@ class TestStrikeDensityScore:
         bd = result["score_breakdown"]
         total = sum(bd[k] for k in bd if k.endswith("_delta") and isinstance(bd[k], (int, float)))
         assert abs(round(total, 1) - result["pmcc_score"]) < 0.01
+
+
+class TestNoBidPrice:
+    """An option with an ask but no bid is priced at min(last, ask / 2), or ask / 2 without a
+    last trade, so a wide one-sided quote doesn't inflate the premium and IV."""
+
+    def test_no_bid_uses_last_when_below_half_ask(self):
+        assert spm.option_price(0.0, 1.00, 0.04) == 0.04
+
+    def test_no_bid_uses_half_ask_when_last_is_higher(self):
+        assert spm.option_price(0.0, 1.00, 0.80) == 0.50
+
+    def test_no_bid_and_no_last_uses_half_ask(self):
+        assert spm.option_price(0.0, 1.00, 0.0) == 0.50
+
+    def test_bid_and_ask_use_mid(self):
+        assert spm.option_price(0.90, 1.10, 0.04) == 1.00
+
+    def test_find_strike_prices_no_bid_short_at_last(self):
+        spot, strike, days = 29.90, 34.5, 11
+        chain = _make_chain(
+            strikes=[strike], bids=[0.0], asks=[1.00], last_prices=[0.04], ivs=[0.90]
+        )
+        _, option = find_strike_by_delta(chain, spot, 0.20, days, 0.40)
+        assert option["effective_mid"] == 0.04
+        expected_iv = spm.implied_volatility(0.04, spot, strike, days / 365, 0.05, "call")
+        assert abs(option["calculated_iv"] - expected_iv) < 1e-6
+
+    def test_atm_iv_prices_no_bid_option_at_last(self):
+        one_sided = _make_chain(
+            strikes=[100.0], bids=[0.0], asks=[30.0], last_prices=[14.2], ivs=[0.001]
+        )
+        two_sided = _make_chain(
+            strikes=[100.0], bids=[14.2], asks=[14.2], last_prices=[14.2], ivs=[0.001]
+        )
+        expiry = _one_year_out()
+        assert compute_atm_iv(one_sided, 100.0, expiry) == compute_atm_iv(two_sided, 100.0, expiry)
