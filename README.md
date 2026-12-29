@@ -160,7 +160,7 @@ The MCP server is a lightweight alternative for use with Claude Desktop (includi
 - "Generate portfolio action report" (requires IB)
 - "Find roll candidates for my GOOG short call" (requires IB)
 
-## Available Skills (25)
+## Available Skills (26)
 
 ### Market Data
 | Skill | Description |
@@ -173,6 +173,7 @@ The MCP server is a lightweight alternative for use with Claude Desktop (includi
 | `earnings-calendar` | Upcoming earnings dates with BMO/AMC timing and EPS estimates |
 | `calendar` | Scheduled US economic events (CPI, NFP, FOMC, GDP...) in ET, with optional ForexFactory cross-check |
 | `insider-trading` | SEC Form 4 insider transactions — executive buys/sells and sentiment |
+| `ticker-mentions` | Daily mention counts and sentiment index for a stock or ETF over the last 7 days (optional, requires AssetFeed API key) |
 
 ### Analysis
 | Skill | Description |
@@ -328,6 +329,7 @@ The MCP server (`mcp_server/server.py`) wraps the same Python scripts as tools f
 |--------|---------|-------|
 | [Yahoo Finance](https://finance.yahoo.com/) | All market data, fundamental, and options skills | Free; up to 15-minute delay |
 | [Massive](https://massive.com/) (formerly Polygon.io) | `whale-hunting` (`whale_hunting` MCP tool) | Paid API key required; see setup section below |
+| [AssetFeed](https://assetfeed.com/market-data/api?utm_source=github&utm_medium=pr&utm_campaign=integrations&utm_content=trading_skills) | `ticker-mentions` | Optional; set `ASSETFEED_API_KEY` in `.env`. Daily data that can be two days old |
 
 ## License
 
