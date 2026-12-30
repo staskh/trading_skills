@@ -1,5 +1,5 @@
 # ABOUTME: Scans symbols for PMCC suitability based on option chain quality.
-# ABOUTME: Scores delta accuracy, liquidity, spread, IV, yield, trend, and earnings proximity.
+# ABOUTME: Scores the option pair, IV, premium, trend, growth and earnings; reported as 0-100.
 
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -17,6 +17,33 @@ from trading_skills.technicals import compute_raw_indicators
 from trading_skills.utils import get_current_price
 
 _NY = ZoneInfo("America/New_York")
+
+# The most points each component can earn; the score is the share of their sum. Components
+# that only take points away are not listed.
+MAX_POINTS = {
+    "leaps_delta": 2.0,
+    "short_delta": 1.0,
+    "leaps_liquidity": 1.0,
+    "short_liquidity": 1.0,
+    "leaps_spread": 1.0,
+    "short_spread": 1.0,
+    "iv": 2.0,
+    "yield": 2.0,
+    "premium_efficiency": 2.0,
+    "trend": 2.0,
+    "revenue_growth": 0.5,
+    "eps_growth": 0.5,
+    "earnings": 1.0,
+}
+MAX_TOTAL = sum(MAX_POINTS.values())
+
+# Lowest score of each rating
+EXCELLENT, GOOD, ACCEPTABLE = 70, 60, 35
+
+
+def score_percent(points: float, maximum: float = MAX_TOTAL) -> float:
+    """Points as a share of the maximum, 0-100. Negative points score 0."""
+    return round(max(0.0, points) / maximum * 100, 1)
 
 
 def _to_int(val, default=0) -> int:
@@ -155,10 +182,9 @@ def format_scan_markdown(output: dict) -> str:
         hw = r.get("has_weeklies")
         weeklies = "Yes" if hw is True else ("No" if hw is False else "N/A")
         score = r.get("pmcc_score", 0)
-        max_score = r.get("max_possible_score", 14)
         lines.append(
             f"| {sym} | {industry} | ${price:.2f} | {iv_pct:.1f}% | ${capital:,.0f} "
-            f"| {ann_yield:.1f}% | {trend} | {earnings} | {weeklies} | {score}/{max_score} |"
+            f"| {ann_yield:.1f}% | {trend} | {earnings} | {weeklies} | {score} |"
         )
 
     lines += [""]
@@ -170,13 +196,13 @@ def format_scan_markdown(output: dict) -> str:
         sym = r["symbol"]
         price = r.get("price", 0)
         score = r.get("pmcc_score", 0)
-        max_score = r.get("max_possible_score", 14)
         leaps = r.get("leaps", {})
         short = r.get("short", {})
         metrics = r.get("metrics", {})
         bd = r.get("score_breakdown", {})
 
-        lines += [f"### {sym} — Score {score}/{max_score}", ""]
+        points = f"{r.get('pmcc_points')} of {r.get('max_points'):g} points"
+        lines += [f"### {sym} — Score {score}/100 ({points})", ""]
 
         description = r.get("description")
         if description:
@@ -218,6 +244,8 @@ def format_scan_markdown(output: dict) -> str:
         # Suggested setup
         net_debit = metrics.get("net_debit", 0)
         ann_yield = metrics.get("annual_yield_est_pct", 0)
+        efficiency = metrics.get("premium_efficiency")
+        efficiency = "n/a" if efficiency is None else f"{efficiency:.2f}x"
         max_profit = metrics.get("max_profit", 0)
         lines += [
             "**Suggested PMCC Setup**",
@@ -228,7 +256,8 @@ def format_scan_markdown(output: dict) -> str:
             f"@ ${short.get('mid', 0):.2f} (delta {short.get('delta', 0):.3f})",
             f"- **Net Debit**: ${net_debit:.2f} "
             f"| **Max Risk**: ${metrics.get('capital_required', 0):,.0f}",
-            f"- **Max Profit**: ${max_profit:.2f} | **Ann. Yield Est.**: {ann_yield:.1f}%",
+            f"- **Max Profit**: ${max_profit:.2f} | **Ann. Yield Est.**: {ann_yield:.1f}% "
+            f"| **Premium Efficiency**: {efficiency}",
             "",
         ]
 
@@ -254,6 +283,10 @@ def format_scan_markdown(output: dict) -> str:
             "short_spread",
             "iv",
             "yield",
+            "premium_efficiency",
+            "leaps_price",
+            "revenue_growth",
+            "eps_growth",
             "weekly_options",
             "strike_density",
             "short_premium",
@@ -291,17 +324,17 @@ def format_scan_markdown(output: dict) -> str:
             lines += ["**Weaknesses**", ""] + weaknesses + [""]
 
         # Verdict
-        if score >= 12:
+        if score >= EXCELLENT:
             verdict = "**Go** — Excellent candidate. Strong structure with clear runway."
-        elif score >= 10:
+        elif score >= GOOD:
             verdict = "**Go** — Good candidate. Review any weaknesses before entry."
-        elif score >= 6:
+        elif score >= ACCEPTABLE:
             verdict = (
-                f"**Proceed with caution** — Acceptable setup ({score}/{max_score}). "
+                f"**Proceed with caution** — Acceptable setup ({score}/100). "
                 "Address concerns before entry."
             )
         else:
-            verdict = f"**No-go** — Poor structure or elevated risk ({score}/{max_score})."
+            verdict = f"**No-go** — Poor structure or elevated risk ({score}/100)."
 
         lines += ["**Verdict**", "", verdict, "", "---", ""]
 
@@ -335,14 +368,17 @@ def find_strike_by_delta(
     min_strike=None,
     max_strike=None,
     q=0.0,
+    max_delta=None,
 ):
     """Find strike closest to target delta with optional strike constraints.
 
+    With `max_delta`, a strike whose delta is at or below it wins over any above it; one
+    above is returned only when there is no other.
     Falls back to lastPrice when bid=ask=0 (e.g. off-market hours).
     """
     T = expiry_days / 365
     best_strike = None
-    best_delta_diff = float("inf")
+    best_rank = (True, float("inf"))
     best_option = None
 
     for _, row in chain.iterrows():
@@ -403,10 +439,10 @@ def find_strike_by_delta(
                             option_iv = iv_from_last
 
         delta = black_scholes_delta(current_price, strike, T, r, option_iv, "call", q)
-        delta_diff = abs(delta - target_delta)
+        rank = (max_delta is not None and delta > max_delta, abs(delta - target_delta))
 
-        if delta_diff < best_delta_diff:
-            best_delta_diff = delta_diff
+        if rank < best_rank:
+            best_rank = rank
             best_strike = strike
             best_option = row.copy()
             best_option["calculated_delta"] = delta
@@ -495,9 +531,11 @@ def compute_trend_score(price: float, raw: dict) -> tuple[float, dict]:
 
     rsi = raw.get("rsi")
     if rsi is not None:
-        if rsi > 50:
+        if rsi > 70:
+            breakdown["rsi"] = f"0.0 (RSI {rsi:.1f} > 70, overextended)"
+        elif rsi >= 50:
             delta += 0.5
-            breakdown["rsi"] = f"+0.5 (RSI {rsi:.1f} > 50)"
+            breakdown["rsi"] = f"+0.5 (RSI {rsi:.1f} in 50-70)"
         else:
             delta -= 0.5
             breakdown["rsi"] = f"-0.5 (RSI {rsi:.1f} < 50)"
@@ -513,6 +551,31 @@ def compute_trend_score(price: float, raw: dict) -> tuple[float, dict]:
             breakdown["macd"] = f"-0.5 (MACD {macd_line:.3f} < signal {macd_signal:.3f})"
 
     return round(delta, 1), breakdown
+
+
+def compute_growth_score(
+    revenue_growth: float | None, eps_growth: float | None
+) -> tuple[float, dict]:
+    """Score revenue and EPS against the same quarter last year (fractions, None if unknown).
+
+    Each: growing +0.5, shrinking -0.5, unchanged or unknown 0.
+    """
+    total = 0.0
+    bd = {}
+    for key, name, growth in (
+        ("revenue_growth", "revenue", revenue_growth),
+        ("eps_growth", "EPS", eps_growth),
+    ):
+        if growth is None:
+            d, note = 0.0, f"0.0 ({name} growth unknown)"
+        else:
+            d = 0.5 if growth > 0 else -0.5 if growth < 0 else 0.0
+            sign = "+" if d > 0 else ""
+            note = f"{sign}{d} ({name} {growth * 100:+.1f}% vs the same quarter last year)"
+        bd[key] = note
+        bd[f"{key}_delta"] = d
+        total += d
+    return total, bd
 
 
 def compute_earnings_score(earnings_date_str: str | None, short_days: int) -> tuple[float, dict]:
@@ -618,12 +681,16 @@ def compute_base_score(
     short_spread_pct: float,
     avg_iv: float,
     annual_yield_est: float,
+    leaps_price_pct: float,
+    premium_efficiency: float | None,
     leaps_delta_target: float = 0.80,
-    short_delta_target: float = 0.20,
+    short_delta_limit: float = 0.20,
 ) -> tuple[float, dict]:
-    """Score options structure: delta accuracy, liquidity, spread, IV, and yield.
+    """Score options structure: delta accuracy, liquidity, spread, LEAPS price, IV, premium.
 
-    Returns (score, breakdown). Max score is 11.
+    `leaps_price_pct` is the LEAPS price in % of spot, `premium_efficiency` a year of short
+    premiums over the LEAPS time value (None when it has none).
+    Returns (points, breakdown), at most 13 points.
     """
     score = 0.0
     bd = {}
@@ -647,21 +714,30 @@ def compute_base_score(
     bd["leaps_delta_delta"] = d
     score += d
 
-    # Short delta accuracy
-    if short_delta_target - 0.05 <= actual_short_delta <= short_delta_target + 0.05:
+    # Short delta against its limit
+    below_limit = round(short_delta_limit - actual_short_delta, 6)
+    if below_limit < 0:
+        d = 0.0
+        bd["short_delta"] = (
+            f"0.0 (short delta {actual_short_delta:.3f} above its limit {short_delta_limit})"
+        )
+    elif below_limit <= 0.05:
         d = 1.0
         bd["short_delta"] = (
-            f"+1.0 (short delta {actual_short_delta:.3f} within ±0.05 of {short_delta_target})"
+            f"+1.0 (short delta {actual_short_delta:.3f} up to 0.05 below its limit "
+            f"{short_delta_limit})"
         )
-    elif short_delta_target - 0.10 <= actual_short_delta <= short_delta_target + 0.10:
+    elif below_limit <= 0.10:
         d = 0.5
         bd["short_delta"] = (
-            f"+0.5 (short delta {actual_short_delta:.3f} within ±0.10 of {short_delta_target})"
+            f"+0.5 (short delta {actual_short_delta:.3f} up to 0.10 below its limit "
+            f"{short_delta_limit})"
         )
     else:
         d = 0.0
         bd["short_delta"] = (
-            f"0.0 (short delta {actual_short_delta:.3f} outside ±0.10 of {short_delta_target})"
+            f"0.0 (short delta {actual_short_delta:.3f} more than 0.10 below its limit "
+            f"{short_delta_limit})"
         )
     bd["short_delta_delta"] = d
     score += d
@@ -718,6 +794,22 @@ def compute_base_score(
     bd["short_spread_delta"] = d
     score += d
 
+    # LEAPS price
+    if leaps_price_pct > 50:
+        d = -3.0
+        bd["leaps_price"] = f"-3.0 (LEAPS costs {leaps_price_pct:.1f}% of spot > 50%)"
+    elif leaps_price_pct > 35:
+        d = -2.0
+        bd["leaps_price"] = f"-2.0 (LEAPS costs {leaps_price_pct:.1f}% of spot > 35%)"
+    elif leaps_price_pct > 30:
+        d = -1.0
+        bd["leaps_price"] = f"-1.0 (LEAPS costs {leaps_price_pct:.1f}% of spot > 30%)"
+    else:
+        d = 0.0
+        bd["leaps_price"] = f"0.0 (LEAPS costs {leaps_price_pct:.1f}% of spot <= 30%)"
+    bd["leaps_price_delta"] = d
+    score += d
+
     # IV level
     iv_pct = avg_iv * 100
     if 0.25 <= avg_iv <= 0.50:
@@ -748,6 +840,22 @@ def compute_base_score(
     bd["yield_delta"] = d
     score += d
 
+    # Premium efficiency
+    if premium_efficiency is None:
+        d = 0.0
+        bd["premium_efficiency"] = "0.0 (premium efficiency unknown: LEAPS has no time value)"
+    elif premium_efficiency >= 3.0:
+        d = 2.0
+        bd["premium_efficiency"] = f"+2.0 (premium efficiency {premium_efficiency:.2f} >= 3.0)"
+    elif premium_efficiency >= 2.5:
+        d = 1.0
+        bd["premium_efficiency"] = f"+1.0 (premium efficiency {premium_efficiency:.2f} >= 2.5)"
+    else:
+        d = 0.0
+        bd["premium_efficiency"] = f"0.0 (premium efficiency {premium_efficiency:.2f} < 2.5)"
+    bd["premium_efficiency_delta"] = d
+    score += d
+
     return round(score, 1), bd
 
 
@@ -759,7 +867,11 @@ def analyze_pmcc(
     short_delta: float = 0.20,
     ticker=None,
 ) -> dict | None:
-    """Analyze a symbol for PMCC suitability."""
+    """Analyze a symbol for PMCC suitability.
+
+    `leaps_delta` is the target of the LEAPS; `short_delta` the limit of the short, which is
+    the highest delta at or below it.
+    """
     try:
         ticker = ticker or yf.Ticker(symbol)
         info = ticker.info
@@ -858,6 +970,7 @@ def analyze_pmcc(
             avg_iv,
             min_strike=leaps_strike + 0.01,
             q=div_yield,
+            max_delta=short_delta,
         )
 
         if short_option is None:
@@ -888,6 +1001,12 @@ def analyze_pmcc(
 
         period_yield = (short_mid / leaps_mid * 100) if leaps_mid > 0 else 0
         annual_yield_est = period_yield * (365 / short_days) if short_days > 0 else 0
+
+        # The LEAPS is bought at the ask; without one, the price it was valued at stands in
+        leaps_price_pct = (leaps_ask if leaps_ask > 0 else leaps_mid) / current_price * 100
+        premium_efficiency = (
+            short_mid * 365 / short_days / leaps_extrinsic if leaps_extrinsic > 0 else None
+        )
 
         remaining_T = (leaps_days - short_days) / 365
         leaps_value_at_short_expiry = black_scholes_price(
@@ -922,14 +1041,21 @@ def analyze_pmcc(
             short_spread_pct=short_spread_pct,
             avg_iv=avg_iv,
             annual_yield_est=annual_yield_est,
+            leaps_price_pct=leaps_price_pct,
+            premium_efficiency=premium_efficiency,
             leaps_delta_target=leaps_delta,
-            short_delta_target=short_delta,
+            short_delta_limit=short_delta,
         )
 
         # Trend scoring
         hist = ticker.history(period="3mo")
         raw_indicators = compute_raw_indicators(hist)
         trend_delta, trend_breakdown = compute_trend_score(current_price, raw_indicators)
+
+        # Growth against the same quarter last year
+        revenue_growth = info.get("revenueGrowth")
+        eps_growth = info.get("earningsGrowth")
+        growth_delta, growth_breakdown = compute_growth_score(revenue_growth, eps_growth)
 
         # Earnings proximity scoring
         earnings_date_str = get_next_earnings_date(symbol)
@@ -949,14 +1075,21 @@ def analyze_pmcc(
         # Short-premium adequacy (penalty-only)
         premium_delta, premium_breakdown = compute_short_premium_score(short_mid)
 
-        score = (
-            base_score + trend_delta + earnings_delta + weekly_delta + strike_delta + premium_delta
+        points = (
+            base_score
+            + trend_delta
+            + growth_delta
+            + earnings_delta
+            + weekly_delta
+            + strike_delta
+            + premium_delta
         )
 
         score_breakdown = {
             **base_breakdown,
             "trend_delta": trend_delta,
             "trend": trend_breakdown,
+            **growth_breakdown,
             "earnings_delta": earnings_delta,
             "earnings": earnings_breakdown,
             **weekly_breakdown,
@@ -977,8 +1110,9 @@ def analyze_pmcc(
             "symbol": symbol,
             "price": round(current_price, 2),
             "iv_pct": round(avg_iv * 100, 1),
-            "pmcc_score": round(score, 1),
-            "max_possible_score": 14,
+            "pmcc_score": score_percent(points),
+            "pmcc_points": round(points, 1),
+            "max_points": MAX_TOTAL,
             "earnings_date": earnings_date_str,
             "industry": info.get("industry") or info.get("sector"),
             "description": _first_sentence(info.get("longBusinessSummary")),
@@ -1021,7 +1155,15 @@ def analyze_pmcc(
                 "annual_yield_est_pct": round(annual_yield_est, 1),
                 "max_profit": round(max_profit, 2),
                 "roi_pct": round(roi_pct, 1),
+                "leaps_price_pct": round(leaps_price_pct, 1),
+                "premium_efficiency": None
+                if premium_efficiency is None
+                else round(premium_efficiency, 2),
                 "capital_required": round(leaps_mid * 100, 2),
+            },
+            "growth": {
+                "revenue_pct": None if revenue_growth is None else round(revenue_growth * 100, 1),
+                "eps_pct": None if eps_growth is None else round(eps_growth * 100, 1),
             },
             "score_breakdown": score_breakdown,
         }

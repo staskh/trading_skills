@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ABOUTME: CLI wrapper for PMCC suitability scanning.
-# ABOUTME: Scores on delta accuracy, liquidity, spread tightness, IV level, and yield.
+# ABOUTME: Scores 0-100 on the option pair, IV, premium, trend, growth and earnings.
 
 import argparse
 import json
@@ -17,7 +17,7 @@ def main():
     parser.add_argument("--report", help="Output markdown report file (e.g. report.md)")
     parser.add_argument("--min-leaps-days", type=int, default=270, help="Minimum LEAPS days (default: 270)")
     parser.add_argument("--leaps-delta", type=float, default=0.80, help="Target LEAPS delta (default: 0.80)")
-    parser.add_argument("--short-delta", type=float, default=0.20, help="Target short call delta (default: 0.20)")
+    parser.add_argument("--short-delta", type=float, default=0.20, help="Limit of the short call delta (default: 0.20)")
 
     args = parser.parse_args()
 
@@ -47,7 +47,7 @@ def main():
         "leaps_min_days": args.min_leaps_days,
         "leaps_target_delta": args.leaps_delta,
         "short_days_range": "7-21 (falls back to 5-30); actual per result in short_window",
-        "short_target_delta": args.short_delta,
+        "short_delta_limit": args.short_delta,
         "short_strike": "above LEAPS strike",
     }
     output["generated_at"] = generated_at_str()

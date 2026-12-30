@@ -14,6 +14,7 @@ from trading_skills.scanner_pmcc import (
     compute_atm_iv,
     compute_base_score,
     compute_earnings_score,
+    compute_growth_score,
     compute_short_premium_score,
     compute_strike_density_score,
     compute_trend_score,
@@ -22,6 +23,7 @@ from trading_skills.scanner_pmcc import (
     format_scan_markdown,
     format_scan_results,
     has_weekly_options,
+    score_percent,
 )
 
 
@@ -83,9 +85,10 @@ class TestAnalyzePMCC:
     def test_score_range(self):
         result = analyze_pmcc("AAPL")
         if "pmcc_score" in result:
-            # Base 0-11, trend -2..+2, earnings -2..+1, weekly -1..0,
+            assert 0 <= result["pmcc_score"] <= 100
+            # Base -3..+13, trend -2..+2, growth -1..+1, earnings -2..+1, weekly -1..0,
             # strike -2..0, short_premium -1..0
-            assert -8 <= result["pmcc_score"] <= 14
+            assert -12 <= result["pmcc_points"] <= 17
 
     def test_has_score_breakdown(self):
         result = analyze_pmcc("AAPL")
@@ -130,22 +133,36 @@ class TestAnalyzePMCC:
                 "iv",
                 "yield_delta",
                 "yield",
+                "leaps_price_delta",
+                "leaps_price",
+                "premium_efficiency_delta",
+                "premium_efficiency",
+                "revenue_growth_delta",
+                "revenue_growth",
+                "eps_growth_delta",
+                "eps_growth",
             ]:
                 assert key in bd, f"Missing score_breakdown key: {key}"
 
-    def test_has_max_possible_score(self):
+    def test_reports_growth_of_the_company(self):
+        growth = analyze_pmcc("AAPL")["growth"]
+        assert -100 < growth["revenue_pct"] < 1000
+        assert set(growth) == {"revenue_pct", "eps_pct"}
+
+    def test_score_is_the_share_of_the_maximum(self):
         result = analyze_pmcc("AAPL")
         if "pmcc_score" in result:
-            assert "max_possible_score" in result
-            assert result["max_possible_score"] == 14
+            assert result["max_points"] == 17
+            share = max(0, result["pmcc_points"]) / 17 * 100
+            assert result["pmcc_score"] == round(share, 1)
 
-    def test_score_breakdown_deltas_sum_to_pmcc_score(self):
+    def test_score_breakdown_deltas_sum_to_the_points(self):
         result = analyze_pmcc("AAPL")
         if "pmcc_score" not in result:
             return
         bd = result["score_breakdown"]
         total = sum(bd[k] for k in bd if k.endswith("_delta") and isinstance(bd[k], (int, float)))
-        assert abs(round(total, 1) - result["pmcc_score"]) < 0.01
+        assert abs(round(total, 1) - result["pmcc_points"]) < 0.01
 
     def test_iv_positive(self):
         result = analyze_pmcc("AAPL")
@@ -267,6 +284,12 @@ class TestComputeTrendScore:
         delta, _ = compute_trend_score(100.0, self._bullish_raw())
         assert delta == 2.0
 
+    def test_rsi_above_70_earns_nothing(self):
+        points = {
+            rsi: compute_trend_score(100.0, {"rsi": rsi})[0] for rsi in (49.9, 50.0, 70.0, 70.1)
+        }
+        assert points == {49.9: -0.5, 50.0: 0.5, 70.0: 0.5, 70.1: 0.0}
+
     def test_max_bearish_score(self):
         delta, _ = compute_trend_score(100.0, self._bearish_raw())
         assert delta == -2.0
@@ -285,13 +308,43 @@ class TestComputeBaseScore:
             short_spread_pct=5.0,
             avg_iv=0.35,
             annual_yield_est=60.0,
+            leaps_price_pct=25.0,
+            premium_efficiency=3.5,
             leaps_delta_target=0.80,
-            short_delta_target=0.20,
+            short_delta_limit=0.20,
         )
 
-    def test_perfect_inputs_score_11(self):
+    def _points(self, component, **changes):
+        _, bd = compute_base_score(**{**self._perfect(), **changes})
+        return bd[f"{component}_delta"]
+
+    def test_perfect_inputs_score_13(self):
         score, _ = compute_base_score(**self._perfect())
-        assert score == 11.0
+        assert score == 13.0
+
+    def test_short_delta_scores_only_up_to_its_limit(self):
+        points = {
+            d: self._points("short_delta", actual_short_delta=d)
+            for d in (0.09, 0.10, 0.14, 0.15, 0.20, 0.201, 0.25)
+        }
+        assert points == {0.09: 0, 0.10: 0.5, 0.14: 0.5, 0.15: 1, 0.20: 1, 0.201: 0, 0.25: 0}
+
+    def test_short_delta_limit_is_a_parameter(self):
+        assert self._points("short_delta", actual_short_delta=0.25, short_delta_limit=0.25) == 1
+
+    def test_leaps_price_costs_points_above_30_percent_of_spot(self):
+        points = {
+            pct: self._points("leaps_price", leaps_price_pct=pct)
+            for pct in (30.0, 30.1, 35.0, 35.1, 50.0, 50.1)
+        }
+        assert points == {30.0: 0, 30.1: -1, 35.0: -1, 35.1: -2, 50.0: -2, 50.1: -3}
+
+    def test_premium_efficiency_points(self):
+        points = {
+            e: self._points("premium_efficiency", premium_efficiency=e)
+            for e in (2.49, 2.5, 2.99, 3.0, None)
+        }
+        assert points == {2.49: 0, 2.5: 1, 2.99: 1, 3.0: 2, None: 0}
 
     def test_breakdown_has_all_keys(self):
         _, bd = compute_base_score(**self._perfect())
@@ -324,20 +377,20 @@ class TestComputeBaseScore:
         kwargs = self._perfect()
         kwargs["actual_leaps_delta"] = 0.50  # far from target
         score, _ = compute_base_score(**kwargs)
-        assert score < 11.0
+        assert score < 13.0
 
     def test_low_liquidity_scores_lower(self):
         kwargs = self._perfect()
         kwargs["leaps_liquidity"] = 5
         kwargs["short_liquidity"] = 10
         score, _ = compute_base_score(**kwargs)
-        assert score < 11.0
+        assert score < 13.0
 
     def test_high_iv_scores_lower(self):
         kwargs = self._perfect()
         kwargs["avg_iv"] = 0.80  # too high
         score, _ = compute_base_score(**kwargs)
-        assert score < 11.0
+        assert score < 13.0
 
     def test_breakdown_explanation_strings(self):
         _, bd = compute_base_score(**self._perfect())
@@ -356,6 +409,39 @@ class TestComputeBaseScore:
             assert bd[key].startswith("+") or bd[key].startswith("0"), (
                 f"{key} explanation should start with '+' or '0', got: {bd[key]}"
             )
+
+
+class TestScorePercent:
+    """The score is the share of the maximum points, so new conditions keep the scale."""
+
+    def test_maximum_is_100(self):
+        assert spm.MAX_TOTAL == 17
+        assert score_percent(17.0) == 100.0
+
+    def test_share_of_the_maximum(self):
+        assert score_percent(8.5) == 50.0
+        assert score_percent(7.0, maximum=14) == 50.0
+
+    def test_negative_points_score_zero(self):
+        assert score_percent(-3.0) == 0.0
+
+
+class TestGrowthScore:
+    """Revenue and EPS against the same quarter last year."""
+
+    def test_growing(self):
+        points, bd = compute_growth_score(0.12, 0.05)
+        assert points == 1.0
+        assert bd["revenue_growth_delta"] == 0.5
+        assert bd["eps_growth_delta"] == 0.5
+
+    def test_shrinking(self):
+        assert compute_growth_score(-0.01, -0.40)[0] == -1.0
+
+    def test_unchanged_and_unknown_earn_nothing(self):
+        points, bd = compute_growth_score(0.0, None)
+        assert points == 0.0
+        assert "unknown" in bd["eps_growth"]
 
 
 class TestComputeEarningsScore:
@@ -854,8 +940,9 @@ class TestFormatScanMarkdown:
             "symbol": "AAPL",
             "price": 150.0,
             "iv_pct": 30.0,
-            "pmcc_score": 10.0,
-            "max_possible_score": 14,
+            "pmcc_score": 71.4,
+            "pmcc_points": 12.1,
+            "max_points": 17,
             "earnings_date": "2026-08-01",
             "industry": "Consumer Electronics",
             "description": "Apple designs and sells consumer electronics.",
@@ -947,6 +1034,23 @@ class TestFormatScanMarkdown:
         for col in ["Symbol", "Price", "IV%", "Capital", "Ann. Yield", "Trend", "PMCC Score"]:
             assert col in md, f"Summary table missing column: {col}"
 
+    def test_score_is_shown_out_of_100(self):
+        md = format_scan_markdown(self._make_scan_output())
+        assert "| 71.4 |" in md
+        assert "### AAPL — Score 71.4/100 (12.1 of 17 points)" in md
+
+    def test_shows_efficiency_and_growth(self):
+        output = self._make_scan_output()
+        output["results"][0]["metrics"]["premium_efficiency"] = 3.21
+        output["results"][0]["score_breakdown"] |= {
+            "revenue_growth_delta": -0.5,
+            "revenue_growth": "-0.5 (revenue -3.0% vs the same quarter last year)",
+        }
+        md = format_scan_markdown(output)
+        assert "**Premium Efficiency**: 3.21x" in md
+        weaknesses = md[md.index("**Weaknesses**") :]
+        assert "revenue -3.0% vs the same quarter last year" in weaknesses
+
     def test_has_per_symbol_leaps_section(self):
         md = format_scan_markdown(self._make_scan_output())
         assert "LEAPS" in md
@@ -961,14 +1065,14 @@ class TestFormatScanMarkdown:
             {
                 **output["results"][0],
                 "symbol": "MSFT",
-                "pmcc_score": 12.0,
+                "pmcc_score": 85.0,
                 "metrics": {**output["results"][0]["metrics"]},
             }
         )
         md = format_scan_markdown(output)
         aapl_pos = md.find("AAPL")
         msft_pos = md.find("MSFT")
-        # MSFT (score 12) should appear before AAPL (score 10) in summary
+        # MSFT (score 85) should appear before AAPL (score 71.4) in summary
         assert msft_pos < aapl_pos
 
     def test_empty_results(self):
@@ -1212,7 +1316,7 @@ class TestStrikeDensityScore:
         assert "pmcc_score" in result, result.get("error")
         bd = result["score_breakdown"]
         total = sum(bd[k] for k in bd if k.endswith("_delta") and isinstance(bd[k], (int, float)))
-        assert abs(round(total, 1) - result["pmcc_score"]) < 0.01
+        assert abs(round(total, 1) - result["pmcc_points"]) < 0.01
 
 
 class TestNoBidPrice:
@@ -1250,3 +1354,59 @@ class TestNoBidPrice:
         )
         expiry = _one_year_out()
         assert compute_atm_iv(one_sided, 100.0, expiry) == compute_atm_iv(two_sided, 100.0, expiry)
+
+
+class TestShortStrikeAtOrBelowLimit:
+    """The short is the highest delta that doesn't exceed the limit, as it would be sold."""
+
+    def _chain(self, strikes):
+        spot, days, iv = 100.0, 14, 0.30
+        prices = [black_scholes_price(spot, k, days / 365, 0.05, iv, "call") for k in strikes]
+        return _make_chain(
+            strikes, [p * 0.99 for p in prices], [p * 1.01 for p in prices], prices, [iv] * 4
+        )
+
+    def test_takes_the_strike_below_the_limit_even_when_one_above_is_closer(self):
+        chain = self._chain([104.0, 105.0, 106.0, 108.0])
+        closest, option = find_strike_by_delta(chain, 100.0, 0.22, 14, 0.30)
+        assert option["calculated_delta"] > 0.22
+        strike, option = find_strike_by_delta(chain, 100.0, 0.22, 14, 0.30, max_delta=0.22)
+        assert strike > closest
+        assert option["calculated_delta"] <= 0.22
+
+    def test_takes_the_closest_when_every_delta_is_above_the_limit(self):
+        chain = self._chain([101.0, 102.0, 103.0, 104.0])
+        strike, _ = find_strike_by_delta(chain, 100.0, 0.10, 14, 0.30, max_delta=0.10)
+        assert strike == 104.0
+
+    def test_analysis_uses_it(self, monkeypatch):
+        monkeypatch.setattr(spm, "get_next_earnings_date", lambda s: None)
+        result = analyze_pmcc("TEST", ticker=_mock_ticker([7, 14, 21, 300]), short_delta=0.30)
+        assert result["short"]["delta"] <= 0.30
+
+
+class TestNewMetrics:
+    """LEAPS price against spot, premium efficiency and growth in the result."""
+
+    def _result(self, monkeypatch, info=None):
+        monkeypatch.setattr(spm, "get_next_earnings_date", lambda s: None)
+        return analyze_pmcc("TEST", ticker=_mock_ticker([7, 14, 21, 300], info=info))
+
+    def test_leaps_price_is_the_ask_against_spot(self, monkeypatch):
+        r = self._result(monkeypatch)
+        assert r["metrics"]["leaps_price_pct"] == round(r["leaps"]["ask"] / 150.0 * 100, 1)
+
+    def test_efficiency_is_the_annual_premium_over_the_time_value(self, monkeypatch):
+        r = self._result(monkeypatch)
+        annual = r["short"]["mid"] * 365 / r["short"]["days"]
+        assert abs(r["metrics"]["premium_efficiency"] - annual / r["leaps"]["extrinsic"]) < 0.01
+
+    def test_growth_from_company_info(self, monkeypatch):
+        info = {"currentPrice": 150.0, "revenueGrowth": 0.117, "earningsGrowth": -0.2}
+        r = self._result(monkeypatch, info)
+        assert r["growth"] == {"revenue_pct": 11.7, "eps_pct": -20.0}
+        assert r["score_breakdown"]["revenue_growth_delta"] == 0.5
+        assert r["score_breakdown"]["eps_growth_delta"] == -0.5
+
+    def test_growth_unknown(self, monkeypatch):
+        assert self._result(monkeypatch)["growth"] == {"revenue_pct": None, "eps_pct": None}

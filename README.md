@@ -18,7 +18,7 @@ Ask a question in plain English, get back real data: technicals, fundamentals, o
 You: Scan AAPL,MSFT,NVDA,GOOGL,AMZN for bullish trends, then check the top picks for PMCC suitability
 
 Claude: [runs scanner-bullish → filters top scores → runs scanner-pmcc]
-        NVDA: Bullish score 8/10, PMCC score 9.2/11 — LEAPS $95 call (Δ0.82),
+        NVDA: Bullish score 8/10, PMCC score 72/100 — LEAPS $95 call (Δ0.82),
         sell $140 call (Δ0.18), net debit $5,420, annual yield 47%...
 ```
 
@@ -187,7 +187,7 @@ The MCP server is a lightweight alternative for use with Claude Desktop (includi
 | Skill | Description |
 |-------|-------------|
 | `scanner-bullish` | Scan symbols for bullish trends (SMA, RSI, MACD, ADX) |
-| `scanner-pmcc` | Scan for PMCC suitability (delta, liquidity, spread, IV, yield) |
+| `scanner-pmcc` | Scan for PMCC suitability (0-100: delta, liquidity, spread, IV, yield, trend, growth, earnings) |
 | `whale-hunting` | Detect institutional option whale activity for an underlying (requires Massive API key) |
 
 ### Portfolio (requires TWS/Gateway)
