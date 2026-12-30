@@ -14,7 +14,7 @@ the markdown report below using your analysis — not mechanical string formatti
 # PMCC Scan Report
 **Generated:** {generated_at}
 **Symbols:** {comma-separated list}
-**Criteria:** LEAPS ≥ {min_leaps_days}d · LEAPS δ {leaps_target_delta} · Short δ {short_target_delta}
+**Criteria:** LEAPS ≥ {min_leaps_days}d · LEAPS δ {leaps_target_delta} · Short δ ≤ {short_delta_limit}
 ```
 
 ---
@@ -36,7 +36,7 @@ Column definitions:
 - **Trend** — derive from `score_breakdown.trend_delta`: ≥1.5 → Bullish, ≤-1.5 → Bearish, >0 → Leaning Bull, <0 → Leaning Bear, 0 → Neutral
 - **Earnings** — days to next earnings from `earnings_date`; flag with ⚠ if < 30 days; "passed" if in the past; "N/A" if unknown
 - **Weeklies** — `has_weeklies`: "Yes" / "No" (No costs −1 in the score)
-- **PMCC Score** — `pmcc_score/max_possible_score`
+- **PMCC Score** — `pmcc_score` (0-100)
 
 ---
 
@@ -46,7 +46,7 @@ One section per symbol, in the same order as the summary table. Each section con
 
 #### 2a. Section Header
 ```
-### {SYMBOL} — Score {pmcc_score}/{max_possible_score}
+### {SYMBOL} — Score {pmcc_score}/100 ({pmcc_points} of {max_points} points)
 ```
 
 Follow the header with a one-line italicized company description from `description`
@@ -80,7 +80,7 @@ Short bullet list:
 - **Buy**: `{leaps.expiry}` `${leaps.strike}C` @ `${leaps.mid}` (δ `{leaps.delta}`)
 - **Sell**: `{short.expiry}` `${short.strike}C` @ `${short.mid}` (δ `{short.delta}`)
 - **Net Debit**: `${metrics.net_debit}` | **Max Risk**: `${metrics.capital_required}`
-- **Max Profit**: `${metrics.max_profit}` | **Ann. Yield Est.**: `{metrics.annual_yield_est_pct}%`
+- **Max Profit**: `${metrics.max_profit}` | **Ann. Yield Est.**: `{metrics.annual_yield_est_pct}%` | **Premium Efficiency**: `{metrics.premium_efficiency}x` ("n/a" if null)
 
 #### 2f. Strengths
 
@@ -89,7 +89,8 @@ Bullet list of positive scoring factors from `score_breakdown`. Include:
 - Liquidity (if scoring > 0)
 - Spread quality (if scoring > 0)
 - IV level and why it matters for this setup
-- Yield quality
+- Yield quality and premium efficiency
+- Revenue and EPS growth
 - Trend indicators that are positive
 - Earnings clearance
 
@@ -107,6 +108,8 @@ Highlight these risk factors explicitly when present:
 - **LEAPS no bid/ask**: warn to confirm live market before entering
 - **Wide short spread** (>20%): warn about slippage
 - **Earnings within short expiry**: warn IV crush / gap risk
+- **Expensive LEAPS** (`leaps_price_delta` < 0): warn how much of the stock price it costs
+- **Shrinking revenue or EPS** (`revenue_growth_delta` or `eps_growth_delta` < 0)
 - **High IV** (>70%): warn expensive entry, IV crush exposure
 - **Bearish trend**: note momentum is against the position
 - **No weekly options** (`weekly_options_delta` = −1): warn that roll/adjustment cadence is limited to monthly expiries
@@ -122,10 +125,10 @@ One paragraph (3–5 sentences) synthesizing the setup. Cover:
 4. Specific action advice (e.g., "use limit at mid", "wait for post-earnings reset", "confirm live bid before entry")
 
 Lead with a bold label:
-- **Go** — score ≥ 12
-- **Go with notes** — score 10–11
-- **Proceed with caution** — score 6–9
-- **No-go** — score < 6
+- **Go** — score ≥ 70
+- **Go with notes** — score 60–70
+- **Proceed with caution** — score 35–60
+- **No-go** — score < 35
 
 Separator: `---` between each symbol section.
 

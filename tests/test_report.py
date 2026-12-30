@@ -17,7 +17,7 @@ class TestComputeRecommendation:
     def test_strong_bullish(self):
         data = {
             "bullish": {"score": 7.0, "rsi": 55, "adx": 30},
-            "pmcc": {"pmcc_score": 10, "iv_pct": 35},
+            "pmcc": {"pmcc_score": 72, "iv_pct": 35},
             "fundamentals": {
                 "info": {
                     "forwardPE": 12,
@@ -37,7 +37,7 @@ class TestComputeRecommendation:
     def test_bearish(self):
         data = {
             "bullish": {"score": 1.5, "rsi": 75, "adx": 15},
-            "pmcc": {"pmcc_score": 3, "iv_pct": 70},
+            "pmcc": {"pmcc_score": 20, "iv_pct": 70},
             "fundamentals": {
                 "info": {
                     "forwardPE": 45,
@@ -57,12 +57,21 @@ class TestComputeRecommendation:
     def test_neutral(self):
         data = {
             "bullish": {"score": 4.0, "rsi": 50, "adx": 20},
-            "pmcc": {"pmcc_score": 6, "iv_pct": 40},
+            "pmcc": {"pmcc_score": 43, "iv_pct": 40},
             "fundamentals": {"info": {"forwardPE": 20}},
             "piotroski": {"score": 7},
         }
         result = compute_recommendation(data)
         assert result["recommendation_level"] == "neutral"
+
+    def test_pmcc_score_bands(self):
+        def points(score):
+            result = compute_recommendation({"pmcc": {"pmcc_score": score}})
+            return result["points"], result["strengths"] + result["risks"]
+
+        base = points(0)[0]
+        assert [points(s)[0] - base for s in (44.9, 45, 54.9, 55)] == [0, 1, 1, 2]
+        assert "Excellent PMCC candidate (55/100)" in points(55)[1]
 
     def test_empty_data(self):
         result = compute_recommendation({})
@@ -72,7 +81,7 @@ class TestComputeRecommendation:
     def test_result_fields(self):
         data = {
             "bullish": {"score": 5.0, "rsi": 55, "adx": 25},
-            "pmcc": {"pmcc_score": 7, "iv_pct": 35},
+            "pmcc": {"pmcc_score": 50, "iv_pct": 35},
             "fundamentals": {"info": {"forwardPE": 15}},
             "piotroski": {"score": 7},
         }
@@ -234,7 +243,7 @@ class TestFetchData:
     @patch(f"{MODULE}.compute_bullish_score")
     def test_returns_all_sections(self, mock_bullish, mock_pmcc, mock_fund, mock_pio, mock_spreads):
         mock_bullish.return_value = {"score": 5.0}
-        mock_pmcc.return_value = {"pmcc_score": 7}
+        mock_pmcc.return_value = {"pmcc_score": 50}
         mock_fund.return_value = {"info": {"forwardPE": 15}}
         mock_pio.return_value = {"score": 7}
         mock_spreads.return_value = {"strategies": {}}
