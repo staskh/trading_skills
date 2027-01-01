@@ -481,14 +481,14 @@ def scan_pmcc(
 ) -> dict:
     """Scan symbols for Poor Man's Covered Call suitability.
 
-    Analyzes LEAPS and short call options for delta, liquidity,
-    spread tightness, IV, and yield.
+    Scores each symbol 0-100 on the LEAPS and short call (delta, liquidity, spread,
+    price), IV, yield, premium efficiency, trend, growth and earnings.
 
     Args:
         symbols: Comma-separated ticker symbols
         min_leaps_days: Minimum days for LEAPS expiry (default 270)
         leaps_delta: Target delta for LEAPS (default 0.80)
-        short_delta: Target delta for short call (default 0.20)
+        short_delta: Limit of the short call delta (default 0.20)
     """
     symbol_list = [s.strip().upper() for s in symbols.split(",")]
 
@@ -507,7 +507,7 @@ def scan_pmcc(
     output["criteria"] = {
         "leaps_min_days": min_leaps_days,
         "leaps_target_delta": leaps_delta,
-        "short_target_delta": short_delta,
+        "short_delta_limit": short_delta,
     }
     return output
 

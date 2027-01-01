@@ -1,6 +1,6 @@
 ---
 name: scanner-pmcc
-description: Scan stocks for Poor Man's Covered Call (PMCC) suitability. Analyzes LEAPS and short call options for delta, liquidity, spread, IV, yield, trend direction, and earnings proximity. Use when user asks about PMCC candidates, diagonal spreads, or LEAPS strategies.
+description: Scan stocks for Poor Man's Covered Call (PMCC) suitability. Scores 0-100 on LEAPS and short call delta, liquidity, spread and price, IV, yield, premium efficiency, trend, growth and earnings proximity. Use when user asks about PMCC candidates, diagonal spreads, or LEAPS strategies.
 dependencies: ["trading-skills"]
 ---
 
@@ -25,53 +25,50 @@ uv run python scripts/scan.py SYMBOLS [options]
 - `SYMBOLS` - Comma-separated tickers or path to JSON file from bullish scanner
 - `--min-leaps-days` - Minimum LEAPS expiration in days (default: 270 = 9 months)
 - `--leaps-delta` - Target LEAPS delta (default: 0.80)
-- `--short-delta` - Target short call delta (default: 0.20)
+- `--short-delta` - Limit of the short call delta (default: 0.20): the scanner takes the highest delta at or below it
 - `--output` - Save results to JSON file (use this; Claude generates the report from the JSON)
 - `--report` - Save auto-generated markdown to file (programmatic fallback only — prefer Claude-generated reports)
 
-## Scoring System (max possible: 14, range: -8 to 14)
+## Scoring System
+
+`pmcc_score` runs from **0 to 100**: the points earned as a share of the maximum, now **17**
+(`max_points`). A new condition changes the maximum, not the scale. Negative points score 0.
+In each row the first condition that holds counts; a missing value earns 0.
 
 | Category | Condition | Points |
 |----------|-----------|--------|
-| **Delta Accuracy** | LEAPS within ±0.05 | +2 |
-| | LEAPS within ±0.10 | +1 |
-| | Short within ±0.05 | +1 |
-| | Short within ±0.10 | +0.5 |
-| **Liquidity** | LEAPS vol+OI > 100 | +1 |
-| | LEAPS vol+OI > 20 | +0.5 |
-| | Short vol+OI > 500 | +1 |
-| | Short vol+OI > 100 | +0.5 |
-| **Spread** | LEAPS spread < 5% | +1 |
-| | LEAPS spread < 10% | +0.5 |
-| | Short spread < 10% | +1 |
-| | Short spread < 20% | +0.5 |
-| **IV Level** | 25-50% (ideal) | +2 |
-| | 20-60% | +1 |
-| **Yield** | Annual > 50% | +2 |
-| | Annual > 30% | +1 |
-| | Annual > 15% | +0.5 |
-| **Trend** | Price > SMA50 | +1 / -1 |
-| | RSI > 50 | +0.5 / -0.5 |
-| | MACD > signal | +0.5 / -0.5 |
-| **Earnings** | Next earnings > 45 days | +1.0 |
-| | Earnings within 45 days | -1.0 |
-| | Earnings within short expiry | -2.0 |
-| **Weekly Options** | No weekly options listed | -1 |
-| **Strike Density** | < 3 strikes spot→short | -2 |
-| | < 5 strikes spot→short | -1 |
-| **Short Premium** | Short mid < $0.10 | -1 |
-| | Short mid < $0.50 | -0.5 |
+| **Option pair** | LEAPS delta within 0.05 / 0.10 of the target / further | +2 / +1 / 0 |
+| | Short delta up to 0.05 / up to 0.10 below its limit / further below, or above it | +1 / +0.5 / 0 |
+| | LEAPS vol+OI > 100 / > 20 / less | +1 / +0.5 / 0 |
+| | Short vol+OI > 500 / > 100 / less | +1 / +0.5 / 0 |
+| | LEAPS spread < 5% / < 10% / wider | +1 / +0.5 / 0 |
+| | Short spread < 10% / < 20% / wider | +1 / +0.5 / 0 |
+| | Short mid < $0.10 / < $0.50 / more | -1 / -0.5 / 0 |
+| | LEAPS ask > 50% / > 35% / > 30% of the stock price / less | -3 / -2 / -1 / 0 |
+| **Volatility and premium** | IV 25-50% / 20-60% / outside | +2 / +1 / 0 |
+| | Annual yield > 50% / > 30% / > 15% / less | +2 / +1 / +0.5 / 0 |
+| | Premium efficiency >= 3.0 / >= 2.5 / less | +2 / +1 / 0 |
+| **Trend** | Price above SMA50 / not | +1 / -1 |
+| | RSI 50-70 / > 70 / < 50 | +0.5 / 0 / -0.5 |
+| | MACD above its signal / not | +0.5 / -0.5 |
+| **Company** | Revenue vs the same quarter last year: growing / unchanged / shrinking | +0.5 / 0 / -0.5 |
+| | EPS, same comparison | +0.5 / 0 / -0.5 |
+| | Next earnings within the short's life / within 45 days / > 45 days away | -2 / -1 / +1 |
+| **Tradability** | No weekly options | -1 |
+| | < 3 / 3-4 / >= 5 strikes from spot to the short | -2 / -1 / 0 |
 
-Weekly-options, strike-density, and short-premium are penalty-only (0 at best), so
-`max_possible_score` stays **14** while the theoretical minimum is **-8** (base 0,
-trend -2, earnings -2, weekly -1, strike -2, short premium -1).
+- **Annual yield:** a year of short premiums over the LEAPS price: the return on the money put in.
+- **Premium efficiency:** a year of short premiums over the LEAPS's *time value*: how many times the
+  shorts pay for what the LEAPS will lose. Both assume a similar short sold all year; neither is a
+  forecast.
+- **EPS growth** is unknown (0 points) when Yahoo has none, e.g. after a loss-making quarter.
 
 ## Output
 
 Returns JSON with:
 - `criteria` - Scan parameters used
 - `results` - Array sorted by score:
-  - `symbol`, `price`, `iv_pct`, `pmcc_score`, `max_possible_score` (always 14)
+  - `symbol`, `price`, `iv_pct`, `pmcc_score` (0-100), `pmcc_points`, `max_points`
   - `industry` - GICS industry (falls back to sector), or null
   - `description` - one-sentence company description, or null
   - `has_weeklies` - whether the symbol lists weekly options (bool)
@@ -81,15 +78,17 @@ Returns JSON with:
   - `leaps` - expiry, strike, delta, **iv** (calculated from bid/ask), **last_price**, bid/ask, spread%, volume, OI
   - `short` - expiry, strike, delta, **iv** (calculated from bid/ask), **last_price**, bid/ask, spread%, volume, OI
   - `earnings_date` - next earnings date (YYYY-MM-DD) or null
-  - `metrics` - net_debit, short_yield% (period yield over the short window), annual_yield%, capital_required
+  - `metrics` - net_debit, short_yield% (period yield over the short window), annual_yield%, capital_required, `leaps_price_pct` (% of the stock price), `premium_efficiency` (null when the LEAPS has no time value)
+  - `growth` - `revenue_pct`, `eps_pct` against the same quarter last year, or null
   - `score_breakdown` - every scoring component as a `<name>_delta` (float) + `<name>` (explanation string) pair:
-    - Base: `leaps_delta`, `short_delta`, `leaps_liquidity`, `short_liquidity`, `leaps_spread`, `short_spread`, `iv`, `yield`
+    - Base: `leaps_delta`, `short_delta`, `leaps_liquidity`, `short_liquidity`, `leaps_spread`, `short_spread`, `leaps_price`, `iv`, `yield`, `premium_efficiency`
     - Trend: `trend_delta`, `trend` (per-indicator dict)
+    - Growth: `revenue_growth`, `eps_growth`
     - Earnings: `earnings_delta`, `earnings`
     - Weekly options: `weekly_options_delta`, `weekly_options`
     - Strike density: `strike_density_delta`, `strike_density`
     - Short premium: `short_premium_delta`, `short_premium`
-    - All `_delta` values sum to `pmcc_score`
+    - All `_delta` values sum to `pmcc_points`
 - `errors` - Symbols that failed (no options, insufficient data)
 
 ## Report Generation
@@ -153,12 +152,12 @@ max-profit repricing.
 
 ## Interpretation
 
-- Score > 12: Excellent candidate (strong structure + bullish trend + clear earnings runway)
-- Score 10-12: Good candidate
-- Score 6-10: Acceptable with caveats
-- Score < 6: Poor structure, bearish trend, or earnings risk
-- `max_possible_score` is always 14 — use `pmcc_score / max_possible_score` to gauge how close a candidate is to perfect
-- **Off-hours scores are not comparable to market-hours scores.** When bid/ask aren't both > 0 (outside trading hours), `spread_pct` is forced to 100%, which zeroes out both spread scores (−2 vs a live scan). A candidate can look up to 2 points worse simply because it was scanned off-hours. Compare candidates only within the same scan.
+- Score >= 70: Excellent candidate (few symbols get there)
+- Score 60-70: Good candidate
+- Score 35-60: Acceptable with caveats
+- Score < 35: Poor structure, bearish trend, or earnings risk
+- Scores with a different `max_points` were computed from other conditions: don't compare them.
+- **Off-hours scores are not comparable to market-hours scores.** When bid/ask aren't both > 0 (outside trading hours), `spread_pct` is forced to 100%, which zeroes out both spread scores (−2 points, about 12 of 100, vs a live scan). A candidate can look that much worse simply because it was scanned off-hours. Compare candidates only within the same scan.
 
 ## Dependencies
 
