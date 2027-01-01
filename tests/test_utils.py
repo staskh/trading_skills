@@ -25,6 +25,7 @@ from trading_skills.utils import (
     latest_trading_date,
     previous_trading_date,
     safe_value,
+    trading_date_on_or_after,
     trading_sessions,
 )
 
@@ -383,6 +384,24 @@ class TestPreviousTradingDate:
     def test_returns_date_type(self):
         result = previous_trading_date(date(2026, 3, 17))
         assert isinstance(result, date)
+
+
+class TestTradingDateOnOrAfter:
+    @pytest.mark.parametrize(
+        "day, expected",
+        [
+            (date(2026, 11, 28), date(2026, 11, 30)),  # Saturday -> Monday
+            (date(2026, 11, 29), date(2026, 11, 30)),  # Sunday -> Monday
+            (date(2026, 11, 26), date(2026, 11, 27)),  # Thanksgiving -> Friday (early close)
+            (date(2025, 4, 18), date(2025, 4, 21)),  # Good Friday -> Monday
+            (date(2026, 11, 30), date(2026, 11, 30)),  # trading day maps to itself
+        ],
+    )
+    def test_maps_to_session(self, day, expected):
+        assert trading_date_on_or_after(day) == expected
+
+    def test_accepts_string(self):
+        assert trading_date_on_or_after("2026-11-29") == date(2026, 11, 30)
 
 
 class TestDatedName:

@@ -1,7 +1,7 @@
 # ABOUTME: Scans symbols for PMCC suitability based on option chain quality.
 # ABOUTME: Scores the option pair, IV, premium, trend, growth and earnings; reported as 0-100.
 
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -14,7 +14,7 @@ from trading_skills.black_scholes import (
 )
 from trading_skills.earnings import get_next_earnings_date
 from trading_skills.technicals import compute_raw_indicators
-from trading_skills.utils import get_current_price
+from trading_skills.utils import get_current_price, trading_date_on_or_after
 
 _NY = ZoneInfo("America/New_York")
 
@@ -368,6 +368,7 @@ def find_strike_by_delta(
     min_strike=None,
     max_strike=None,
     q=0.0,
+    as_of: date | None = None,
     max_delta=None,
 ):
     """Find strike closest to target delta with optional strike constraints.
@@ -375,6 +376,7 @@ def find_strike_by_delta(
     With `max_delta`, a strike whose delta is at or below it wins over any above it; one
     above is returned only when there is no other.
     Falls back to lastPrice when bid=ask=0 (e.g. off-market hours).
+    as_of is the date expiry_days is counted from (default: today in New York).
     """
     T = expiry_days / 365
     best_strike = None
@@ -428,7 +430,7 @@ def find_strike_by_delta(
                     else:
                         trade_ts = trade_ts.tz_localize(_NY)
                     trade_date = trade_ts.date()
-                    current_date = datetime.now(_NY).date()
+                    current_date = as_of or datetime.now(_NY).date()
                     days_since_trade = (current_date - trade_date).days
                     T_for_iv = T + days_since_trade / 365
                     if T_for_iv > 0:
@@ -458,11 +460,13 @@ def compute_atm_iv(
     expiry_date: str,
     r: float = 0.05,
     q: float = 0.0,
+    as_of: date | None = None,
 ) -> float:
     """Compute average ATM implied volatility from option chain data.
 
     Always derives IV from market price: bid/ask mid when available, lastPrice
-    when off-hours (using lastTradeDate as pricing moment).
+    when off-hours (using lastTradeDate as pricing moment). Bid/ask quotes are
+    priced as of as_of (default: today in New York).
 
     Returns 0.30 as a default when no valid IV can be computed.
     """
@@ -470,7 +474,7 @@ def compute_atm_iv(
         return 0.30
 
     expiry_dt = datetime.strptime(expiry_date, "%Y-%m-%d").date()
-    today = datetime.now(_NY).date()
+    today = as_of or datetime.now(_NY).date()
     ivs = []
 
     for _, row in atm_calls.iterrows():
@@ -578,8 +582,12 @@ def compute_growth_score(
     return total, bd
 
 
-def compute_earnings_score(earnings_date_str: str | None, short_days: int) -> tuple[float, dict]:
+def compute_earnings_score(
+    earnings_date_str: str | None, short_days: int, as_of: date | None = None
+) -> tuple[float, dict]:
     """Score earnings proximity relative to short call expiry.
+
+    as_of is the date short_days is counted from (default: today in New York).
 
     Returns (score_delta, breakdown).
     - Earnings > 45d away: +1.0 (clear decay runway)
@@ -591,7 +599,7 @@ def compute_earnings_score(earnings_date_str: str | None, short_days: int) -> tu
         return 0.0, {"earnings": "0.0 (no earnings date)"}
 
     try:
-        today = datetime.now(_NY).date()
+        today = as_of or datetime.now(_NY).date()
         earnings_date = datetime.strptime(earnings_date_str, "%Y-%m-%d").date()
         days_to_earnings = (earnings_date - today).days
 
@@ -887,13 +895,15 @@ def analyze_pmcc(
         if not expirations:
             return {"symbol": symbol, "error": "No options available"}
 
-        today = datetime.now(_NY).date()
+        # Count days from the first session a trade can be placed in: today, or the
+        # next session when run on a weekend or market holiday
+        trade_date = trading_date_on_or_after(datetime.now(_NY).date())
 
         # LEAPS expiries, nearest first
         leaps_expiries = []
         for exp in expirations:
             exp_date = datetime.strptime(exp, "%Y-%m-%d").date()
-            days_to_exp = (exp_date - today).days
+            days_to_exp = (exp_date - trade_date).days
             if days_to_exp >= min_leaps_days:
                 leaps_expiries.append((exp, days_to_exp))
 
@@ -906,7 +916,7 @@ def analyze_pmcc(
         short_window = f"{short_days_range[0]}-{short_days_range[1]}"
         for exp in expirations:
             exp_date = datetime.strptime(exp, "%Y-%m-%d").date()
-            days_to_exp = (exp_date - today).days
+            days_to_exp = (exp_date - trade_date).days
             if short_days_range[0] <= days_to_exp <= short_days_range[1]:
                 short_expiry = exp
                 short_days = days_to_exp
@@ -915,7 +925,7 @@ def analyze_pmcc(
         if not short_expiry:
             for exp in expirations:
                 exp_date = datetime.strptime(exp, "%Y-%m-%d").date()
-                days_to_exp = (exp_date - today).days
+                days_to_exp = (exp_date - trade_date).days
                 if 5 <= days_to_exp <= 30:
                     short_expiry = exp
                     short_days = days_to_exp
@@ -941,7 +951,9 @@ def analyze_pmcc(
                 (leaps_chain.calls["strike"] >= current_price * 0.95)
                 & (leaps_chain.calls["strike"] <= current_price * 1.05)
             ]
-            avg_iv = compute_atm_iv(atm_calls, current_price, leaps_expiry, q=div_yield)
+            avg_iv = compute_atm_iv(
+                atm_calls, current_price, leaps_expiry, q=div_yield, as_of=trade_date
+            )
 
             leaps_strike, leaps_option = find_strike_by_delta(
                 leaps_chain.calls,
@@ -951,6 +963,7 @@ def analyze_pmcc(
                 avg_iv,
                 max_strike=current_price * 1.02,
                 q=div_yield,
+                as_of=trade_date,
             )
             if leaps_option is not None:
                 break
@@ -970,6 +983,7 @@ def analyze_pmcc(
             avg_iv,
             min_strike=leaps_strike + 0.01,
             q=div_yield,
+            as_of=trade_date,
             max_delta=short_delta,
         )
 
@@ -1059,10 +1073,12 @@ def analyze_pmcc(
 
         # Earnings proximity scoring
         earnings_date_str = get_next_earnings_date(symbol)
-        earnings_delta, earnings_breakdown = compute_earnings_score(earnings_date_str, short_days)
+        earnings_delta, earnings_breakdown = compute_earnings_score(
+            earnings_date_str, short_days, as_of=trade_date
+        )
 
         # Weekly-options availability (penalty-only)
-        has_weeklies = has_weekly_options(expirations, today)
+        has_weeklies = has_weekly_options(expirations, trade_date)
         weekly_delta, weekly_breakdown = compute_weekly_options_score(has_weeklies)
 
         # Strike density from spot up to and including the short strike (penalty-only)
@@ -1117,6 +1133,7 @@ def analyze_pmcc(
             "industry": info.get("industry") or info.get("sector"),
             "description": _first_sentence(info.get("longBusinessSummary")),
             "has_weeklies": has_weeklies,
+            "trade_date": trade_date.isoformat(),
             "short_window": short_window,
             "dividend_yield": round(div_yield, 4),
             "leaps": {
